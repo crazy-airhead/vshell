@@ -51,7 +51,7 @@ jobs:
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           for i in 1 2 3; do
-            if go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.28; then
+            if go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0; then
               exit 0
             fi
             echo "go install attempt $i failed, retrying in 20s..."

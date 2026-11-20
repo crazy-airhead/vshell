@@ -45,7 +45,7 @@ func main() {
 	appMenu.AddRole(application.About)
 	appMenu.AddSeparator()
 	appMenu.Add("Settings...").
-		SetAccelerator("CommandOrControl+,").
+		SetAccelerator("CmdOrCtrl+,").
 		OnClick(func(ctx *application.Context) {
 			wailsApp.Event.Emit("menu:settings", nil)
 		})
@@ -61,14 +61,14 @@ func main() {
 	fileMenu := menu.AddSubmenu("File")
 	fileMenu.Add("Save").
 		SetBitmap(saveIcon).
-		SetAccelerator("CommandOrControl+S").
+		SetAccelerator("CmdOrCtrl+S").
 		OnClick(func(ctx *application.Context) {
 			wailsApp.Event.Emit("menu:save", nil)
 		})
 	fileMenu.AddSeparator()
 	fileMenu.Add("Close").
 		SetBitmap(closeIcon).
-		SetAccelerator("CommandOrControl+W").
+		SetAccelerator("CmdOrCtrl+W").
 		OnClick(func(ctx *application.Context) {
 			wailsApp.Event.Emit("menu:close-tab", nil)
 		})
