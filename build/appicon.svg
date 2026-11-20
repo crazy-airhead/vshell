@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="surface" x1="192" y1="128" x2="832" y2="920" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#252B26"/>
+      <stop offset="0.52" stop-color="#171C18"/>
+      <stop offset="1" stop-color="#0E120F"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(742 212) rotate(130) scale(670)">
+      <stop stop-color="#9FE8B4" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#9FE8B4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="180" y1="128" x2="844" y2="896" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D8E2DA" stop-opacity="0.26"/>
+      <stop offset="0.45" stop-color="#8FA396" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#050705" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="glyph-red" x1="330" y1="282" x2="430" y2="590" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF8A80"/>
+      <stop offset="1" stop-color="#FF5F57"/>
+    </linearGradient>
+    <linearGradient id="glyph-green" x1="692" y1="260" x2="692" y2="604" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4ADB55"/>
+      <stop offset="1" stop-color="#28C840"/>
+    </linearGradient>
+    <filter id="glyph-shadow" x="192" y="212" width="640" height="648" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#050706" flood-opacity="0.38"/>
+    </filter>
+    <filter id="glow-red" x="142" y="152" width="520" height="580" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="22" flood-color="#FF5F57" flood-opacity="0.42"/>
+    </filter>
+    <filter id="glow-green" x="502" y="152" width="380" height="580" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="22" flood-color="#28C840" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#surface)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#ambient)"/>
+  <rect x="66" y="66" width="892" height="892" rx="206" stroke="url(#edge)" stroke-width="4"/>
+
+  <g filter="url(#glyph-shadow)">
+    <g filter="url(#glow-red)">
+      <path d="M292 304L452 432L292 560" stroke="url(#glyph-red)" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g filter="url(#glow-green)">
+      <rect x="640" y="260" width="104" height="344" fill="url(#glyph-green)"/>
+    </g>
+    <circle cx="384" cy="740" r="34" fill="#276B41"/>
+    <circle cx="512" cy="740" r="34" fill="#2E9E54"/>
+    <circle cx="640" cy="740" r="34" fill="#3DDC64"/>
+  </g>
+</svg>
