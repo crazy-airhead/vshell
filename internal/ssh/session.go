@@ -22,8 +22,12 @@ type Session struct {
 	done        chan struct{}
 }
 
-func newSession(client *ssh.Client, sessionID string, onEvent func(string, any)) (*Session, error) {
-	sess, err := client.NewSession()
+// newSession opens a PTY shell session on the client. Session creation is
+// bounded (newSessionBounded): a half-dead cached client must surface as an
+// error — which Connect treats as conn-level and evicts + re-dials — not as
+// a permanent hang.
+func (m *Manager) newSession(client *ssh.Client, sessionID string, onEvent func(string, any)) (*Session, error) {
+	sess, err := m.newSessionBounded(client, newSessionTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("new ssh session: %w", err)
 	}

@@ -26,6 +26,23 @@ type Manager struct {
 	onEvent  func(event string, data any)
 }
 
+// Deadlines that keep a wedged connection from hanging a feature forever
+// (ISSUE-0043). A cached client whose idle TCP stream was silently dropped
+// (NAT gateway, proxy such as Hiddify) accepts writes into the void: without
+// these bounds, keepalive probes and session/channel opens block forever and
+// the calling UI spins with no error until app restart.
+const (
+	// dialHandshakeTimeout bounds TCP connect AND the SSH handshake: ssh.Dial
+	// applies config.Timeout only to the connect, the handshake that follows
+	// reads without any deadline.
+	dialHandshakeTimeout = 20 * time.Second
+	// newSessionTimeout bounds opening a session channel on a cached client.
+	newSessionTimeout = 15 * time.Second
+	// keepalive cadence and reply deadline; one missed reply evicts the client.
+	keepaliveInterval = 30 * time.Second
+	keepaliveTimeout  = 15 * time.Second
+)
+
 func NewManager(cryptoSvc *crypto.CryptoService, onEvent func(string, any)) *Manager {
 	return &Manager{
 		clients:  make(map[string]*ssh.Client),
@@ -55,7 +72,7 @@ func (m *Manager) Connect(conn *models.Connection, sessionID string) (*Session, 
 		return nil, err
 	}
 
-	session, err := newSession(client, sessionID, m.onEvent)
+	session, err := m.newSession(client, sessionID, m.onEvent)
 	if err != nil {
 		if !isConnLevelError(err) {
 			// 服务端拒绝新会话（如 sshd MaxSessions 上限）：client 本身是活的，
@@ -68,7 +85,7 @@ func (m *Manager) Connect(conn *models.Connection, sessionID string) (*Session, 
 		if err != nil {
 			return nil, err
 		}
-		session, err = newSession(client, sessionID, m.onEvent)
+		session, err = m.newSession(client, sessionID, m.onEvent)
 		if err != nil {
 			if isConnLevelError(err) {
 				m.evictClient(conn.ID, client)
@@ -99,14 +116,114 @@ func (m *Manager) clientFor(connectionID, addr string, config *ssh.ClientConfig)
 		return client, nil
 	}
 
-	client, err := ssh.Dial("tcp", addr, config)
+	client, err := dialClient(addr, config)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
 	m.mu.Lock()
 	m.clients[connectionID] = client
 	m.mu.Unlock()
+	go m.keepalive(connectionID, client)
 	return client, nil
+}
+
+// dialClient dials addr and performs the SSH handshake under a hard deadline.
+// ssh.Dial applies config.Timeout only to the TCP connect; the handshake that
+// follows reads with no deadline and would hang forever against a server
+// that accepts the connection but stalls the version exchange.
+func dialClient(addr string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout("tcp", addr, config.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(dialHandshakeTimeout)); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("set handshake deadline: %w", err)
+	}
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	// Interactive traffic must not carry the handshake deadline. Best-effort:
+	// a failure means the transport already died (server may drop the conn
+	// right after the handshake) — the deadline is moot on a closed conn and
+	// the death surfaces at session open, which callers treat as conn-level.
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+// keepalive probes the client on a fixed cadence and evicts it after one
+// missed reply, so a half-dead cached client is replaced by the next dial
+// instead of wedging every future exec/monitor/cert call. The goroutine ends
+// on the first probe failure — including a client closed by disconnect or
+// eviction — so no explicit stop bookkeeping is needed.
+func (m *Manager) keepalive(connectionID string, client *ssh.Client) {
+	ticker := time.NewTicker(keepaliveInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		err := func() error {
+			errCh := make(chan error, 1)
+			go func() {
+				// wantReply=true: only a live transport answers.
+				_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+				errCh <- err
+			}()
+			select {
+			case err := <-errCh:
+				return err
+			case <-time.After(keepaliveTimeout):
+				return fmt.Errorf("keepalive reply timeout (%s)", keepaliveTimeout)
+			}
+		}()
+		if err != nil {
+			m.evictClient(connectionID, client)
+			return
+		}
+	}
+}
+
+// newSessionBounded opens a session channel with a hard deadline so a
+// half-dead cached client surfaces as an error instead of hanging the caller
+// forever. The timeout error is deliberately conn-level (it wraps
+// os.ErrDeadlineExceeded, a net.Error): callers like Connect use
+// isConnLevelError to evict and re-dial.
+func (m *Manager) newSessionBounded(client *ssh.Client, timeout time.Duration) (*ssh.Session, error) {
+	type result struct {
+		sess *ssh.Session
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		s, err := client.NewSession()
+		ch <- result{s, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.sess, r.err
+	case <-time.After(timeout):
+		return nil, fmt.Errorf("open session timed out after %s (connection dead?): %w", timeout, os.ErrDeadlineExceeded)
+	}
+}
+
+// NewSessionWithTimeout is newSessionBounded plus eviction: used by callers
+// that got the client from the cache by connectionID (monitor, exec, cert
+// runner) and cannot tell a dead client from a refused channel themselves.
+// On the timeout branch the dead client is evicted so the next call re-dials;
+// non-timeout errors (e.g. sshd MaxSessions refusal) leave the client in
+// place per ISSUE-0010 — it is alive and other sessions depend on it.
+func (m *Manager) NewSessionWithTimeout(connectionID string, client *ssh.Client, timeout time.Duration) (*ssh.Session, error) {
+	sess, err := m.newSessionBounded(client, timeout)
+	if err != nil && isConnLevelError(err) {
+		m.evictClient(connectionID, client)
+	}
+	return sess, err
+}
+
+// EvictClient drops the connection's cached client if it is still this
+// instance and closes it. Exported for callers that detect a dead client.
+func (m *Manager) EvictClient(connectionID string, client *ssh.Client) {
+	m.evictClient(connectionID, client)
 }
 
 // evictClient removes the client from the cache (only if it is still the
@@ -271,7 +388,7 @@ func (m *Manager) NewMonitorSession(connectionID string) (*ssh.Session, *ssh.Cli
 		return nil, nil, fmt.Errorf("no active session for connection %s", connectionID)
 	}
 
-	session, err := client.NewSession()
+	session, err := m.NewSessionWithTimeout(connectionID, client, newSessionTimeout)
 	if err != nil {
 		return nil, nil, fmt.Errorf("new monitor session: %w", err)
 	}
@@ -316,7 +433,7 @@ func (m *Manager) ExecOnConnection(connectionID string, cmd string) (string, err
 		return "", fmt.Errorf("no active session for connection %s", connectionID)
 	}
 
-	sess, err := client.NewSession()
+	sess, err := m.NewSessionWithTimeout(connectionID, client, newSessionTimeout)
 	if err != nil {
 		return "", fmt.Errorf("new session: %w", err)
 	}
@@ -331,28 +448,17 @@ func (m *Manager) ExecOnConnection(connectionID string, cmd string) (string, err
 
 // EnsureClient ensures an SSH TCP connection exists for the given connection,
 // without creating a terminal session. Reuses an existing client if available.
+// Goes through clientFor so a fresh dial is serialized with concurrent dials
+// and gets the same keepalive watchdog.
 func (m *Manager) EnsureClient(conn *models.Connection) error {
-	m.mu.RLock()
-	_, exists := m.clients[conn.ID]
-	m.mu.RUnlock()
-	if exists {
-		return nil
-	}
-
 	config, err := m.buildSSHConfig(conn)
 	if err != nil {
 		return fmt.Errorf("build ssh config: %w", err)
 	}
-
 	addr := fmt.Sprintf("%s:%d", conn.Host, conn.Port)
-	client, err := ssh.Dial("tcp", addr, config)
-	if err != nil {
-		return fmt.Errorf("dial %s: %w", addr, err)
+	if _, err := m.clientFor(conn.ID, addr, config); err != nil {
+		return err
 	}
-
-	m.mu.Lock()
-	m.clients[conn.ID] = client
-	m.mu.Unlock()
 	return nil
 }
 

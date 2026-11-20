@@ -22,6 +22,23 @@ import type { CertTask, CertTaskForm, DNSProvider, RemoteCert, CertEnvironment, 
 
 const MAX_LOG_LINES = 2000
 
+// Timeouts for the two sync bindings that can take a while server-side.
+// They are the safety net for a dead app<->window bridge: a Wails Call whose
+// backend is gone never settles, leaving the wizard's spinner spinning
+// forever (ISSUE-0042). The budgets exceed the backend's own worst case
+// (dial 10s + handshake 20s + session open 15s + command 30s) so a merely
+// slow server is not cut off.
+const DETECT_TIMEOUT_MS = 90_000
+const REMOTE_LIST_TIMEOUT_MS = 90_000
+
+function withTimeout<T>(p: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label}: timed out after ${ms / 1000}s (app backend unreachable?)`)), ms)
+  })
+  return Promise.race([Promise.resolve(p), timeout]).finally(() => clearTimeout(timer))
+}
+
 interface RunningOp {
   stage: CertStage | ''
   stageStatus: string
@@ -135,13 +152,17 @@ export const useCertStore = defineStore('cert', () => {
     }
   }
 
+  const detectError = ref('')
+
   async function detectEnv(connectionID: string): Promise<CertEnvironment | null> {
+    detectError.value = ''
     try {
-      const env = await DetectCertEnvironment(connectionID)
+      const env = await withTimeout<CertEnvironment>(DetectCertEnvironment(connectionID), DETECT_TIMEOUT_MS, 'detect environment')
       envs.set(connectionID, env)
       return env
     } catch (e) {
       console.error('Failed to detect cert environment:', e)
+      detectError.value = e instanceof Error ? e.message : String(e)
       envs.delete(connectionID)
       return null
     }
@@ -159,7 +180,7 @@ export const useCertStore = defineStore('cert', () => {
   async function refreshRemote(connectionID: string): Promise<RemoteCert[]> {
     remoteLoading.set(connectionID, true)
     try {
-      const certs = (await ListRemoteCerts(connectionID)) ?? []
+      const certs = (await withTimeout<RemoteCert[]>(ListRemoteCerts(connectionID), REMOTE_LIST_TIMEOUT_MS, 'list remote certs')) ?? []
       remoteCerts.set(connectionID, certs)
       return certs
     } catch (e) {
@@ -258,6 +279,7 @@ export const useCertStore = defineStore('cert', () => {
     loadTasks,
     loadProviders,
     detectEnv,
+    detectError,
     installAcmeSh,
     refreshRemote,
     createTask,

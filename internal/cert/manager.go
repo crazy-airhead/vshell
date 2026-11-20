@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 
+	xssh "golang.org/x/crypto/ssh"
+
 	vshellssh "vshell/internal/ssh"
 	"vshell/internal/sftp"
 )
@@ -19,6 +21,10 @@ type Manager struct {
 	ssh     *vshellssh.Manager
 	sftp    *sftp.Manager
 	onEvent func(event string, data any)
+	// redial re-establishes a fresh SSH client after the cached one was
+	// evicted (half-dead). Injected by the app layer, which alone can
+	// resolve connectionID -> credentials. Nil disables the auto-retry.
+	redial func(connectionID string) (*xssh.Client, error)
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // taskID/opID -> cancel
@@ -36,6 +42,13 @@ func NewManager(sshMgr *vshellssh.Manager, sftpMgr *sftp.Manager, onEvent func(s
 		running: make(map[string]context.CancelFunc),
 		taskLog: make(map[string]*strings.Builder),
 	}
+}
+
+// SetRedial injects the reconnect hook Run uses to auto-heal a half-dead
+// cached client (ISSUE-0043): the bounded session open evicts it, then the
+// retry dials fresh instead of surfacing an error to the user.
+func (m *Manager) SetRedial(fn func(connectionID string) (*xssh.Client, error)) {
+	m.redial = fn
 }
 
 // Register marks an operation as running so it can be canceled and is not

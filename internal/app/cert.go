@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -327,6 +328,10 @@ func (a *AppService) ListDNSProviders() ([]models.DNSProvider, error) {
 // DetectCertEnvironment checks acme.sh installation, cron entry and curl on
 // the target server.
 func (a *AppService) DetectCertEnvironment(connectionID string) (models.CertEnvironment, error) {
+	// Entry log: with the bounded backend chain (dial/handshake/session/command
+	// all deadline-capped) a missing ok/failed line below means the call never
+	// reached Go at all — a dead app<->window bridge, not a slow server.
+	log.Printf("[cert] detect called conn=%s", connectionID)
 	if _, err := a.ensureCertConnection(connectionID); err != nil {
 		return models.CertEnvironment{}, err
 	}

@@ -63,6 +63,19 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 	a.sftpManager = sftp.NewManager(a.sshManager, a.db.Crypto(), emit)
 	a.fwdManager = portforward.NewManager()
 	a.certManager = cert.NewManager(a.sshManager, a.sftpManager, emit)
+	// Cert operations self-heal a half-dead cached SSH client: after the
+	// bounded session open evicts it, redial fresh and retry once
+	// (ISSUE-0043). Only the app layer can resolve connectionID -> creds.
+	a.certManager.SetRedial(func(connectionID string) (*ssh.Client, error) {
+		conn, err := a.getConnectionByID(connectionID)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.sshManager.EnsureClient(conn); err != nil {
+			return nil, err
+		}
+		return a.sshManager.GetSSHClient(connectionID)
+	})
 	a.monitors = make(map[string]*vshellssh.Monitor)
 	a.resetInterruptedCertTasks()
 

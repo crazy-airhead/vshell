@@ -163,14 +163,37 @@ watch(() => props.show, (open) => {
   }
 })
 
+// Elapsed-seconds ticker next to the spinner: it doubles as a liveness probe.
+// A frozen counter means the webview's JS is suspended (occlusion/App Nap); a
+// counter past the 90s store timeout without an error means the timeout code
+// is not running in this page at all (ISSUE-0042 third round).
+const detectElapsed = ref(0)
+let detectTicker: ReturnType<typeof setInterval> | undefined
+
 watch(connectionID, async (id) => {
   detectError.value = ''
   if (!id) return
   detecting.value = true
-  const result = await certStore.detectEnv(id)
-  detecting.value = false
-  if (!result) {
-    detectError.value = t('certs.detectFailed', { error: '' })
+  detectElapsed.value = 0
+  const startedAt = Date.now()
+  detectTicker = setInterval(() => {
+    detectElapsed.value = Math.round((Date.now() - startedAt) / 1000)
+  }, 1000)
+  console.info('[cert-wizard] detect start', id)
+  try {
+    const result = await certStore.detectEnv(id)
+    if (!result) {
+      detectError.value = t('certs.detectFailed', { error: certStore.detectError })
+    }
+  } catch (e) {
+    // detectEnv catches its own errors and returns null; anything landing here
+    // is a sync throw that would otherwise leave the spinner up forever.
+    console.error('[cert-wizard] detect crashed:', e)
+    detectError.value = t('certs.detectFailed', { error: e instanceof Error ? e.message : String(e) })
+  } finally {
+    if (detectTicker) clearInterval(detectTicker)
+    detecting.value = false
+    console.info('[cert-wizard] detect end', id, `${Math.round((Date.now() - startedAt) / 1000)}s`)
   }
 })
 
@@ -371,7 +394,7 @@ async function cancelRun() {
         </NFormItem>
         <div v-if="detecting" class="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
           <IconLoader2 :width="12" :height="12" class="animate-spin" />
-          {{ t('certs.detecting') }}
+          {{ t('certs.detecting') }} {{ detectElapsed }}s
         </div>
         <template v-else-if="env">
           <div class="flex items-center gap-1.5 flex-wrap">

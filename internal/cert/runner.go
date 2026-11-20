@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -31,18 +32,51 @@ const maxCombinedOutput = 1 << 20 // 1MB
 
 // Run executes cmd on a new session of the connection's SSH client and
 // streams its output line by line. No PTY is requested so stdout/stderr stay
-// separated and clean.
+// separated and clean. Session creation goes through the ssh manager's
+// bounded opener so a half-dead cached client errors out (and is evicted)
+// instead of hanging the run forever.
 func (m *Manager) Run(ctx context.Context, connectionID, cmd string, opts RunOptions) (RunResult, error) {
 	client, err := m.ssh.GetSSHClient(connectionID)
 	if err != nil {
 		return RunResult{ExitCode: -1}, err
 	}
-	return runOnClient(ctx, client, cmd, opts)
+	sess, err := m.ssh.NewSessionWithTimeout(connectionID, client, sessionOpenTimeout)
+	if err != nil {
+		// A session-open timeout means the cached client was half-dead and
+		// the bounded opener already evicted it. Redial once and retry, so
+		// an idle-killed connection self-heals instead of erroring to the
+		// user after 15s (ISSUE-0043's auto-reconnect acceptance item).
+		if errors.Is(err, os.ErrDeadlineExceeded) && m.redial != nil {
+			if fresh, rerr := m.redial(connectionID); rerr == nil {
+				if sess2, serr := m.ssh.NewSessionWithTimeout(connectionID, fresh, sessionOpenTimeout); serr == nil {
+					defer sess2.Close()
+					return runOnSession(ctx, sess2, cmd, opts)
+				}
+			}
+		}
+		return RunResult{ExitCode: -1}, fmt.Errorf("new session: %w", err)
+	}
+	defer sess.Close()
+	return runOnSession(ctx, sess, cmd, opts)
 }
 
-// runOnClient streams a command on the given SSH client. Split from Run so
-// integration tests can exercise it with a directly dialed client.
+// runOnClient opens a session on the client and streams a command. Retained
+// with a direct NewSession for the integration tests, which dial a live local
+// sshd and carry no half-dead-client risk; production paths go through Run's
+// bounded session opener.
 func runOnClient(ctx context.Context, client *xssh.Client, cmd string, opts RunOptions) (RunResult, error) {
+	sess, err := client.NewSession()
+	if err != nil {
+		return RunResult{ExitCode: -1}, fmt.Errorf("new session: %w", err)
+	}
+	defer sess.Close()
+	return runOnSession(ctx, sess, cmd, opts)
+}
+
+// runOnSession streams a command on an already-open session. Split from the
+// session open so Run can bound the open without duplicating the streaming
+// logic.
+func runOnSession(ctx context.Context, sess *xssh.Session, cmd string, opts RunOptions) (RunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -51,12 +85,6 @@ func runOnClient(ctx context.Context, client *xssh.Client, cmd string, opts RunO
 		ctx, cancel = context.WithTimeout(ctx, opts.Timeout)
 		defer cancel()
 	}
-
-	sess, err := client.NewSession()
-	if err != nil {
-		return RunResult{ExitCode: -1}, fmt.Errorf("new session: %w", err)
-	}
-	defer sess.Close()
 
 	stdout, err := sess.StdoutPipe()
 	if err != nil {

@@ -3,6 +3,7 @@ package cert
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -18,6 +19,11 @@ const (
 	timeoutInstallCert = 120
 	timeoutRemove      = 60
 )
+
+// sessionOpenTimeout bounds opening a session channel on the cached client
+// before a run; on timeout the ssh manager evicts the dead client so the
+// next run dials fresh (ISSUE-0043).
+const sessionOpenTimeout = 15 * time.Second
 
 func seconds(n int) time.Duration {
 	return time.Duration(n) * time.Second
@@ -42,12 +48,15 @@ func wrapStageError(stage string, res RunResult, err error) error {
 
 // Detect gathers the acme.sh environment facts for a connection.
 func (m *Manager) Detect(ctx context.Context, connectionID string) (models.CertEnvironment, error) {
+	start := time.Now()
 	res, err := m.Run(ctx, connectionID, BuildDetectScript(), RunOptions{Timeout: seconds(timeoutQuick)})
 	if err != nil {
+		log.Printf("[cert] detect failed conn=%s elapsed=%s err=%v", connectionID, time.Since(start).Round(time.Millisecond), err)
 		return models.CertEnvironment{}, wrapStageError(StageDetect, res, err)
 	}
 	env := ParseDetectOutput(res.Combined)
 	env.ConnectionID = connectionID
+	log.Printf("[cert] detect ok conn=%s elapsed=%s", connectionID, time.Since(start).Round(time.Millisecond))
 	return env, nil
 }
 
