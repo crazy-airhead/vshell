@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NModal, NButton, NSpace, NTabs, NTabPane, NTooltip, useMessage } from 'naive-ui'
-import IconCopy from '~icons/lucide/copy'
+import { NModal, NButton, NSpace } from 'naive-ui'
 import { useCertStore } from '../../stores/cert'
-import { writeClipboard } from '../../utils/clipboard'
 import type { CertTask } from '../../types'
-import CertLogView from './CertLogView.vue'
+import CertLogTabs from './CertLogTabs.vue'
 
 const props = defineProps<{
   show: boolean
@@ -16,12 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const { t } = useI18n()
-const message = useMessage()
 const certStore = useCertStore()
-
-const tab = ref('op')
-const serverLog = ref('')
-const loadingServerLog = ref(false)
 
 const visible = computed({
   get: () => props.show,
@@ -30,30 +23,12 @@ const visible = computed({
 
 watch(
   () => props.show,
-  async (open) => {
-    tab.value = 'op'
-    serverLog.value = ''
+  (open) => {
     if (open && props.task) {
       certStore.ensureOpLog(props.task.id)
-      loadingServerLog.value = true
-      try {
-        serverLog.value = await certStore.readServerLog(props.task.connection_id)
-      } catch (e) {
-        serverLog.value = String(e)
-      } finally {
-        loadingServerLog.value = false
-      }
     }
   },
 )
-
-async function copyServerLog() {
-  if (await writeClipboard(serverLog.value)) {
-    message.success(t('certs.copyDone'))
-  } else {
-    message.error(t('certs.copyFailed'))
-  }
-}
 </script>
 
 <template>
@@ -65,30 +40,7 @@ async function copyServerLog() {
     :mask-closable="true"
   >
     <div class="h-[420px]">
-      <NTabs v-model:value="tab" type="line" size="small" class="h-full" pane-class="!h-[calc(100%-36px)]">
-        <NTabPane name="op" :tab="t('certs.logs')">
-          <div v-if="task" class="h-full">
-            <CertLogView :log-key="task.id" />
-          </div>
-        </NTabPane>
-        <NTabPane name="server" :tab="t('certs.serverLog')">
-          <div class="h-full flex flex-col min-h-0">
-            <div class="flex justify-end pb-1.5">
-              <NTooltip>
-                <template #trigger>
-                  <NButton size="tiny" quaternary :disabled="!serverLog" @click="copyServerLog">
-                    <template #icon><IconCopy :width="14" :height="14" /></template>
-                  </NButton>
-                </template>
-                {{ t('certs.copyLog') }}
-              </NTooltip>
-            </div>
-            <div class="flex-1 min-h-0 overflow-y-auto rounded-[var(--radius-s)] bg-[var(--bg-component)] border border-[var(--border-color)] px-2 py-1.5">
-              <pre class="font-mono text-[11px] leading-[1.5] text-[var(--text-primary)] whitespace-pre-wrap break-all m-0">{{ serverLog || t('certs.logEmpty') }}</pre>
-            </div>
-          </div>
-        </NTabPane>
-      </NTabs>
+      <CertLogTabs :log-key="task?.id || ''" :connectionID="task?.connection_id || ''" />
     </div>
     <template #footer>
       <NSpace justify="end">

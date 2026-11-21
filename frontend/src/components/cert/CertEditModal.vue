@@ -143,12 +143,27 @@ async function handleSave() {
     message.warning(t('certs.errPluginRequired'))
     return
   }
-  if (form.dnsProvider !== 'custom' && selectedProvider.value) {
-    for (const f of selectedProvider.value.fields) {
-      if (f.required && !form.creds[f.key]) {
-        message.warning(t('certs.errCredsRequired'))
-        return
-      }
+  // Empty credential fields mean "keep the stored credentials" (the backend
+  // persists the old encrypted blob when the form sends none). Switching to a
+  // different provider with nothing filled is the one real error — the
+  // stored credentials belong to the old provider and would not work.
+  const providerChanged = form.dnsProvider !== props.task.dns_provider
+  if (form.dnsProvider === 'custom') {
+    const pairs = form.customPairs.filter(p => p.key.trim() && p.value.trim())
+    if (pairs.length === 0 && (providerChanged || form.customPlugin !== (props.task.dns_plugin ?? ''))) {
+      message.warning(t('certs.errCredsRequired'))
+      return
+    }
+  } else if (selectedProvider.value) {
+    const requiredFields = selectedProvider.value.fields.filter(f => f.required)
+    const filled = requiredFields.filter(f => form.creds[f.key]?.trim())
+    if (filled.length === 0 && providerChanged) {
+      message.warning(t('certs.errCredsRequired'))
+      return
+    }
+    if (filled.length > 0 && filled.length !== requiredFields.length) {
+      message.warning(t('certs.errCredsIncomplete'))
+      return
     }
   }
 
@@ -206,6 +221,7 @@ async function handleSave() {
             </NButton>
           </div>
         </NFormItem>
+        <div class="text-[11px] text-[var(--text-secondary)] mb-1">{{ t('certs.credsKeepHint') }}</div>
         <template v-if="form.dnsProvider === 'custom'">
           <NFormItem :label="t('certs.dnsPlugin')">
             <NInput v-model:value="form.customPlugin" :placeholder="t('certs.dnsPluginPlaceholder')"

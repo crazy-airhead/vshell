@@ -24,7 +24,7 @@ import { Events } from '@wailsio/runtime'
 import { useCertStore } from '../../stores/cert'
 import { useConnectionStore } from '../../stores/connection'
 import type { CertTask, DNSProvider } from '../../types'
-import CertLogView from './CertLogView.vue'
+import CertLogTabs from './CertLogTabs.vue'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void; (e: 'closed', connectionID?: string): void }>()
@@ -68,6 +68,7 @@ const selectedProvider = computed<DNSProvider | null>(() =>
 const reloadPresets = computed(() => [
   { label: t('certs.reloadNone'), value: 'none' },
   { label: t('certs.reloadNginx'), value: 'nginx' },
+  { label: t('certs.reloadDockerNginx'), value: 'docker-nginx' },
   { label: t('certs.reloadApache'), value: 'apache' },
   { label: t('certs.reloadCaddy'), value: 'caddy' },
   { label: t('certs.reloadCustom'), value: 'custom' },
@@ -75,6 +76,7 @@ const reloadPresets = computed(() => [
 
 const reloadCommands: Record<string, string> = {
   nginx: 'systemctl reload nginx',
+  'docker-nginx': 'docker exec nginx nginx -s reload',
   apache: 'systemctl reload apache2',
   caddy: 'systemctl reload caddy',
 }
@@ -170,9 +172,8 @@ watch(() => props.show, (open) => {
 const detectElapsed = ref(0)
 let detectTicker: ReturnType<typeof setInterval> | undefined
 
-watch(connectionID, async (id) => {
-  detectError.value = ''
-  if (!id) return
+async function runDetect(id: string) {
+  if (detecting.value) return
   detecting.value = true
   detectElapsed.value = 0
   const startedAt = Date.now()
@@ -195,11 +196,37 @@ watch(connectionID, async (id) => {
     detecting.value = false
     console.info('[cert-wizard] detect end', id, `${Math.round((Date.now() - startedAt) / 1000)}s`)
   }
+}
+
+watch(connectionID, (id) => {
+  detectError.value = ''
+  if (!id) return
+  runDetect(id)
+})
+
+// WebKit suspends page JS while the window is occluded or unfocused; a detect
+// response that lands during suspension may never be applied, leaving the
+// wizard without an environment after refocus. On every re-visible, if the
+// selected connection still has no result, just re-run the (~100ms) detection
+// so the badges always settle once the user looks at the window (ISSUE-0042).
+function reDetectIfMissing() {
+  if (document.visibilityState !== 'visible') return
+  if (!props.show || !connectionID.value) return
+  if (env.value || detecting.value) return
+  runDetect(connectionID.value)
+}
+window.addEventListener('visibilitychange', reDetectIfMissing)
+window.addEventListener('focus', reDetectIfMissing)
+onUnmounted(() => {
+  window.removeEventListener('visibilitychange', reDetectIfMissing)
+  window.removeEventListener('focus', reDetectIfMissing)
+  if (detectTicker) clearInterval(detectTicker)
 })
 
 watch(() => form.primaryDomain, (domain) => {
   form.keyFile = domain ? `${domain}.key` : ''
-  form.fullchainFile = domain ? `${domain}.crt` : ''
+  // nginx 生态惯例用 .pem 命名证书链(内容本就是 PEM,扩展名仅是约定)
+  form.fullchainFile = domain ? `${domain}.pem` : ''
 })
 
 watch(() => form.dnsProvider, () => {
@@ -411,7 +438,7 @@ async function cancelRun() {
         <div v-if="detectError" class="text-[11px] text-[var(--color-error)]">{{ detectError }}</div>
 
         <template v-if="env && !env.installed">
-          <NFormItem :label="t('certs.accountEmail')" label-placement="top">
+          <NFormItem :label="t('certs.accountEmail')" required label-placement="top">
             <NInput v-model:value="email" :placeholder="t('certs.accountEmailPlaceholder')"
               :input-props="{ autocapitalize: 'off', autocomplete: 'off', spellcheck: false }" />
           </NFormItem>
@@ -420,8 +447,8 @@ async function cancelRun() {
               {{ installing ? t('certs.installing') : t('certs.installAcmeSh') }}
             </NButton>
           </div>
-          <div v-if="installOpID" class="h-[140px]">
-            <CertLogView :log-key="installOpID" />
+          <div v-if="installOpID" class="h-[220px]">
+            <CertLogTabs :log-key="installOpID" :connectionID="connectionID" />
           </div>
         </template>
       </div>
@@ -481,7 +508,8 @@ async function cancelRun() {
             <NSelect v-model:value="form.reloadPreset" :options="reloadPresets" @update:value="applyReloadPreset" />
           </NFormItem>
           <NFormItem v-if="form.reloadPreset !== 'none'" :label="t('certs.reloadCmd')" label-placement="top">
-            <NInput v-model:value="form.reloadCmd" :disabled="form.reloadPreset !== 'custom'"
+            <NInput v-model:value="form.reloadCmd"
+              :placeholder="form.reloadPreset === 'custom' ? t('certs.reloadCmdCustomPlaceholder') : ''"
               :input-props="{ autocapitalize: 'off', autocomplete: 'off', spellcheck: false }" />
           </NFormItem>
         </template>
@@ -526,7 +554,7 @@ async function cancelRun() {
             </div>
           </div>
           <div class="flex-1 min-h-0">
-            <CertLogView :log-key="runTaskID" />
+            <CertLogTabs :log-key="runTaskID" :connectionID="connectionID" />
           </div>
           <div v-if="currentTask?.last_error && runFinished === 'failed'" class="text-[11px] text-[var(--color-error)] whitespace-pre-wrap break-all max-h-[80px] overflow-y-auto">
             {{ currentTask.last_error }}
