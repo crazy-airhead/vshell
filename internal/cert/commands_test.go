@@ -163,14 +163,20 @@ func TestBuildRemoveCmd(t *testing.T) {
 func TestBuildInstallCmd(t *testing.T) {
 	cmd := BuildInstallCmd("me@example.com")
 	for _, want := range []string{
-		`d=$(mktemp)`,
+		`d=$(mktemp -d)`,
 		`command -v curl`,
-		`curl -fsSL https://get.acme.sh -o "$d"`,
+		`'gitee|https://gitee.com/neilpang/acme.sh/raw/master/acme.sh' 'official|https://get.acme.sh'`,
 		`command -v wget`,
-		`wget -qO "$d" https://get.acme.sh`,
-		`sh "$d" email='me@example.com'`,
+		`[ -s "$d/acme.sh" ] && grep -q '^#!' "$d/acme.sh"`,
+		// install() copies ./acme.sh relative to the CWD, so the script must
+		// be downloaded to a file named acme.sh inside a temp dir we cd into.
+		`cd "$d" || exit 1`,
+		`sh "$d/acme.sh" --install -m 'me@example.com'`,
+		// The official bootstrap is a wrapper with its own email convention.
+		`sh "$d/acme.sh" 'email='me@example.com''`,
 		"neither curl nor wget found on server",
-		`; rc=$?; rm -f "$d"; exit $rc`,
+		"download failed from all sources",
+		`; rc=$?; rm -rf "$d"; exit $rc`,
 	} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("install cmd missing %q:\n%s", want, cmd)
@@ -178,6 +184,17 @@ func TestBuildInstallCmd(t *testing.T) {
 	}
 	if strings.Contains(cmd, "| sh") {
 		t.Error("install cmd must not pipe the download into sh (masks download failures)")
+	}
+	if strings.Contains(cmd, "--install-online") {
+		t.Error("install cmd must not use --install-online (re-downloads the archive from GitHub, blocked on CN servers)")
+	}
+	// Gitee mirror must be tried before the GitHub-backed bootstrap: the
+	// bootstrap redirects to raw.githubusercontent.com, which mainland-China
+	// servers often cannot reach.
+	gitee := strings.Index(cmd, "gitee.com")
+	github := strings.Index(cmd, "get.acme.sh")
+	if gitee < 0 || github < 0 || gitee > github {
+		t.Errorf("gitee mirror must precede the GitHub-backed source:\n%s", cmd)
 	}
 }
 
@@ -195,8 +212,15 @@ func TestBuildEnsureCronCmd(t *testing.T) {
 }
 
 func TestBuildTruncateAndTailLogCmd(t *testing.T) {
-	if cmd := BuildTruncateLogCmd(); cmd != `: > "$HOME/.acme.sh/acme.sh.log"` {
+	// Truncation must tolerate a fresh server where ~/.acme.sh (and the log
+	// file) do not exist yet — the old `: >` form exited 1 and surfaced as
+	// "could not clear acme.sh.log" noise during the first install.
+	cmd := BuildTruncateLogCmd()
+	if !strings.Contains(cmd, `[ -f "$HOME/.acme.sh/acme.sh.log" ] && : > "$HOME/.acme.sh/acme.sh.log"`) {
 		t.Errorf("unexpected truncate cmd: %s", cmd)
+	}
+	if !strings.Contains(cmd, "exit 0") {
+		t.Errorf("truncate cmd must always exit 0: %s", cmd)
 	}
 	if tail := BuildTailLogCmd(); !strings.Contains(tail, `tail -n 200 "$HOME/.acme.sh/acme.sh.log"`) {
 		t.Errorf("unexpected tail cmd: %s", tail)

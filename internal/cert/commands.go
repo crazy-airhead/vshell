@@ -40,18 +40,32 @@ command -v curl >/dev/null 2>&1 && echo "vshell:curl=present" || echo "vshell:cu
 crontab -l 2>/dev/null | grep -q acme.sh && echo "vshell:cron=present" || echo "vshell:cron=missing"`
 }
 
-// BuildInstallCmd installs acme.sh via the official installer. The download
-// goes to a temp file instead of a `curl | sh` pipe: when curl/wget fail
-// (missing binary, network error) the pipe still exits 0 because sh reads an
-// empty stream, faking a successful install. The get.acme.sh bootstrap
-// itself also exits 0 on some failures, which the install-then-re-detect
-// step in InstallAcmeSh guards against.
+// BuildInstallCmd installs acme.sh from a downloaded copy of the script,
+// with sources in failover order, gitee mirror first: mainland-China servers
+// (vShell's main audience) get a fast, reliable download there, and the
+// official get.acme.sh bootstrap only runs when the mirror fails. The two
+// sources need DIFFERENT invocations: the gitee file is the acme.sh tool
+// itself, installed locally with `--install -m <email>` (no network needed
+// — the bootstrap's `email=` form and `--install-online` would either treat
+// the email as a command or re-download from GitHub, which is blocked on
+// these servers); the official bootstrap is a wrapper that downloads and
+// installs by itself, invoked with its own `email=` convention. The download
+// goes to a temp file and is validated (non-empty, shebang present) before
+// running: a `curl | sh` pipe exits 0 on failures because sh reads an empty
+// stream, faking a successful install.
 func BuildInstallCmd(email string) string {
-	return fmt.Sprintf(`d=$(mktemp) || exit 1; `+
-		`if command -v curl >/dev/null 2>&1; then curl -fsSL https://get.acme.sh -o "$d"; `+
-		`elif command -v wget >/dev/null 2>&1; then wget -qO "$d" https://get.acme.sh; `+
-		`else echo "vshell:install-error=neither curl nor wget found on server" >&2; rm -f "$d"; exit 127; fi && `+
-		`sh "$d" email=%s; rc=$?; rm -f "$d"; exit $rc`, shQuote(email))
+	return fmt.Sprintf(`d=$(mktemp -d) || exit 1; src=''; `+
+		`for spec in 'gitee|https://gitee.com/neilpang/acme.sh/raw/master/acme.sh' 'official|https://get.acme.sh'; do `+
+		`src=${spec%%|*}; u=${spec#*|}; `+
+		`if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 10 "$u" -o "$d/acme.sh" 2>/dev/null; `+
+		`elif command -v wget >/dev/null 2>&1; then wget -qO "$d/acme.sh" "$u" 2>/dev/null; `+
+		`else echo "vshell:install-error=neither curl nor wget found on server" >&2; rm -rf "$d"; exit 127; fi; `+
+		`if [ -s "$d/acme.sh" ] && grep -q '^#!' "$d/acme.sh" 2>/dev/null; then break; fi; `+
+		`src=''; done; `+
+		`if [ -z "$src" ]; then echo "vshell:install-error=download failed from all sources (server network blocked?)" >&2; rm -rf "$d"; exit 1; fi; `+
+		`cd "$d" || exit 1; `+
+		`if [ "$src" = gitee ]; then sh "$d/acme.sh" --install -m %s; rc=$?; rm -rf "$d"; exit $rc; fi; `+
+		`sh "$d/acme.sh" 'email=%s'; rc=$?; rm -rf "$d"; exit $rc`, shQuote(email), shQuote(email))
 }
 
 // BuildSetDefaultCACmd switches the default CA to Let's Encrypt (acme.sh
@@ -60,25 +74,59 @@ func BuildSetDefaultCACmd() string {
 	return acmeSh + " --set-default-ca --server letsencrypt"
 }
 
-// BuildIssueCmd sources the temporary credential file, removes it right
-// away, then runs the issuance. Credentials live only in shell environment
-// variables for the duration of the command and never appear on the command
-// line. acme.sh persists them to account.conf on first DNS API use (there is
-// no --save flag), so later cron renewals work unattended. The trailing
-// rc=$?/rm/exit chain guarantees cleanup and exit-code fidelity even when
-// sourcing or chmod fails. An empty envFile skips the credential part
-// entirely (relying on credentials already stored in account.conf). With
-// force the command carries --force: manual runs must re-apply even when a
-// cert is not yet due — and, critically, --issue (unlike --renew) re-applies
-// the given --dns plugin, overwriting the provider recorded in the domain
-// conf at first-issue time.
+// BuildIssueCmd provisions the DNS provider hook if missing, then sources
+// the temporary credential file (removing it right away) and runs the
+// issuance. The single-file install (BuildInstallCmd) ships no dnsapi/
+// directory, so the hook for the selected provider is fetched on first use
+// — gitee first (reachable from mainland-China servers), raw.githubusercontent
+// as fallback — and validated before use; a failed download aborts loudly
+// instead of silently falling back to manual TXT mode. Credentials live only
+// in shell environment variables for the duration of the command and never
+// appear on the command line. acme.sh persists them to account.conf on first
+// DNS API use (there is no --save flag), so later cron renewals work
+// unattended. The trailing rc=$?/rm/exit chain guarantees cleanup and
+// exit-code fidelity even when sourcing or chmod fails. An empty envFile
+// skips the credential part entirely (relying on credentials already stored
+// in account.conf). With force the command carries --force: manual runs must
+// re-apply even when a cert is not yet due — and, critically, --issue
+// (unlike --renew) re-applies the given --dns plugin, overwriting the
+// provider recorded in the domain conf at first-issue time.
 func BuildIssueCmd(envFile string, t *models.CertTask, plugin string, force bool) string {
 	args := buildIssueArgs(t, plugin, force)
-	if envFile == "" {
-		return acmeSh + " " + args
+	provision := ""
+	// Hook names come from our own provider registry; refuse anything that
+	// could break out of the URL/path interpolation below.
+	if plugin != "" && isSafeHookName(plugin) {
+		provision = fmt.Sprintf(`h="$HOME/.acme.sh/dnsapi/%s.sh"; `+
+			`if [ ! -s "$h" ]; then mkdir -p "$HOME/.acme.sh/dnsapi" || exit 1; t="$h.tmp"; ok=0; `+
+			`for u in 'https://gitee.com/neilpang/acme.sh/raw/master/dnsapi/%[1]s.sh' 'https://raw.githubusercontent.com/acmesh-official/acme.sh/master/dnsapi/%[1]s.sh'; do `+
+			`if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 10 "$u" -o "$t" 2>/dev/null; `+
+			`elif command -v wget >/dev/null 2>&1; then wget -qO "$t" "$u" 2>/dev/null; fi; `+
+			`if [ -s "$t" ] && grep -q '^#!' "$t" 2>/dev/null; then mv "$t" "$h"; chmod +x "$h" 2>/dev/null; ok=1; break; fi; `+
+			`done; rm -f "$t"; `+
+			`if [ "$ok" != 1 ]; then echo "vshell:hook-error=could not download dnsapi/%[1]s.sh from gitee/github" >&2; exit 1; fi; fi; `,
+			plugin)
 	}
-	return fmt.Sprintf("f=%s; chmod 600 \"$f\" && . \"$f\" && rm -f \"$f\" && %s %s; "+
+	if envFile == "" {
+		return provision + acmeSh + " " + args
+	}
+	return provision + fmt.Sprintf("f=%s; chmod 600 \"$f\" && . \"$f\" && rm -f \"$f\" && %s %s; "+
 		"rc=$?; rm -f \"$f\" 2>/dev/null; exit $rc", shQuote(envFile), acmeSh, args)
+}
+
+// isSafeHookName reports whether s is a plain acme.sh DNS hook name (the
+// provider registry only issues dns_<provider> names; this guards the
+// interpolation into URLs and remote paths).
+func isSafeHookName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func buildIssueArgs(t *models.CertTask, plugin string, force bool) string {
@@ -187,9 +235,11 @@ func BuildTailLogCmd() string {
 // BuildTruncateLogCmd clears the persistent acme.sh log so each vShell
 // operation starts from a fresh log (the file accumulates across runs,
 // which makes the log view show mostly stale history). Truncating (not
-// deleting) keeps the file in place for acme.sh to append to.
+// deleting) keeps the file in place for acme.sh to append to. On a fresh
+// server neither the file nor ~/.acme.sh exists yet, so missing files are
+// not an error.
 func BuildTruncateLogCmd() string {
-	return `: > "$HOME/.acme.sh/acme.sh.log"`
+	return `[ -f "$HOME/.acme.sh/acme.sh.log" ] && : > "$HOME/.acme.sh/acme.sh.log"; exit 0`
 }
 
 func isECC(keyLength string) bool {
