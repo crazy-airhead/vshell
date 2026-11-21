@@ -15,6 +15,10 @@ const terminalStore = useTerminalStore()
 const connectionStore = useConnectionStore()
 const transferStore = useTransferStore()
 
+// dev 构建在状态栏亮 DEV 标识：dev 窗口与安装版窗口外观完全一致，
+// 无标识时极易点错窗口（ISSUE-0042 排查两轮皆中招）。
+const isDev = import.meta.env.DEV
+
 type ConnStatus = 'none' | 'connecting' | 'online' | 'offline'
 
 /** 活动连接四态（设计语言 §11）：connecting / online / offline / 无连接 */
@@ -58,6 +62,13 @@ function openSftp() {
     class="island-bar shrink-0 flex items-center gap-[var(--space-3)] px-[10px] text-[var(--font-size-xs)] text-[var(--text-secondary)] select-none"
     :style="{ height: 'var(--statusbar-h)' }"
   >
+    <!-- dev 构建标识 -->
+    <span
+      v-if="isDev"
+      class="shrink-0 px-1 rounded-[4px] text-[10px] leading-[14px] font-semibold text-white bg-[var(--color-primary)]"
+      title="dev build"
+    >DEV</span>
+
     <!-- 左：活动连接状态（纯显示） -->
     <div class="flex items-center gap-[var(--space-2)] min-w-0">
       <span v-if="status.kind !== 'none'" class="w-[7px] h-[7px] rounded-full shrink-0" :style="{ background: status.color }" />
