@@ -140,10 +140,19 @@ defineExpose({
   refresh: () => certStore.loadTasks(),
 })
 
-onMounted(() => {
+onMounted(async () => {
   certStore.registerListeners()
-  certStore.loadTasks()
+  await certStore.loadTasks()
   certStore.loadProviders()
+  // 没有远程快照的连接自动补拉一次,避免打开面板就显示陈旧的"服务器上不存在"
+  const seen = new Set<string>()
+  for (const t of certStore.tasks) {
+    if (seen.has(t.connection_id)) continue
+    seen.add(t.connection_id)
+    if (!certStore.remoteCerts.has(t.connection_id)) {
+      void certStore.refreshRemote(t.connection_id)
+    }
+  }
 })
 </script>
 
@@ -155,8 +164,14 @@ onMounted(() => {
         <NEmpty :description="t('certs.empty')" size="small" />
       </div>
       <NCollapse v-else>
-        <NCollapseItem v-for="group in groupedTasks" :key="group.connectionID" :name="group.connectionID"
-          :title="group.connectionHost ? `${group.connectionName}  ·  ${group.connectionHost}` : group.connectionName">
+        <NCollapseItem v-for="group in groupedTasks" :key="group.connectionID" :name="group.connectionID">
+          <template #header>
+            <div class="min-w-0">
+              <div class="truncate">{{ group.connectionName }}</div>
+              <div v-if="group.connectionHost" class="truncate"
+                style="color: var(--text-muted); font-size: var(--font-size-xs)">{{ group.connectionHost }}</div>
+            </div>
+          </template>
           <template #header-extra>
             <NTooltip>
               <template #trigger>
@@ -173,11 +188,13 @@ onMounted(() => {
             {{ t('certs.cronMissing') }}
           </div>
           <div v-for="task in group.items" :key="task.id"
-            class="group flex items-center gap-2 py-1.5 px-1 border-b border-[var(--border-color)] last:border-b-0 rounded-[var(--radius-s)] transition-colors duration-150 hover:bg-[var(--hover-overlay)]">
-            <div class="flex-1 min-w-0">
+            class="group relative flex items-center gap-2 py-1.5 px-1 border-b border-[var(--border-color)] last:border-b-0 rounded-[var(--radius-s)] transition-colors duration-150 hover:bg-[var(--hover-overlay)]">
+            <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <NTag :bordered="false" size="tiny" :type="statusTagType(task)" class="shrink-0">{{ statusLabel(task) }}</NTag>
+                <span class="text-[var(--font-size-sm)] font-medium truncate" :title="domainsText(task)">{{ task.primary_domain }}</span>
+              </div>
               <div class="flex items-center gap-1.5 flex-wrap">
-                <NTag :bordered="false" size="tiny" :type="statusTagType(task)">{{ statusLabel(task) }}</NTag>
-                <span class="text-[var(--font-size-sm)] font-medium truncate" :title="domainsText(task)">{{ domainsText(task) }}</span>
                 <NTag :bordered="false" size="tiny" :type="expiry(task).type">{{ expiry(task).text }}</NTag>
                 <NTag v-if="task.test_mode" :bordered="false" size="tiny" type="warning">staging</NTag>
               </div>
@@ -190,7 +207,9 @@ onMounted(() => {
                 {{ task.last_error.split('\n')[0] }}
               </div>
             </div>
-            <div class="flex gap-[2px] shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+            <div
+              class="absolute right-1 top-1/2 -translate-y-1/2 flex gap-[2px] opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+
               <NTooltip>
                 <template #trigger>
                   <NButton size="tiny" quaternary :loading="certStore.isRunning(task.id)" :disabled="certStore.isRunning(task.id)" @click="handleRenew(task)">

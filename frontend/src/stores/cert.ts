@@ -118,7 +118,15 @@ export const useCertStore = defineStore('cert', () => {
 
     Events.On('cert:task-updated', (ev: any) => {
       const d = ev?.data
-      if (d?.id) mergeTask(d as CertTask)
+      if (!d?.id) return
+      const prevStatus = tasks.value.find(t => t.id === d.id)?.last_status
+      mergeTask(d as CertTask)
+      // A terminal status means the run finished — refresh the remote cert
+      // snapshot automatically, otherwise the panel keeps showing the stale
+      // "服务器上不存在" tag and reads as if issuance failed (ISSUE-0045 UX).
+      if ((d.last_status === 'issued' || d.last_status === 'failed') && prevStatus !== d.last_status) {
+        scheduleRemoteRefresh(d.connection_id)
+      }
     })
 
     Events.On('cert:task-deleted', (ev: any) => {
@@ -150,6 +158,26 @@ export const useCertStore = defineStore('cert', () => {
     } catch (e) {
       console.error('Failed to load DNS providers:', e)
     }
+  }
+
+  // Debounced remote-snapshot refresh after a task reaches a terminal state:
+  // several task-updated events can land in quick succession and several
+  // tasks may share one connection.
+  const pendingRemoteRefresh = new Map<string, ReturnType<typeof setTimeout>>()
+
+  function scheduleRemoteRefresh(connectionID: string) {
+    if (!connectionID) return
+    const prev = pendingRemoteRefresh.get(connectionID)
+    if (prev) clearTimeout(prev)
+    pendingRemoteRefresh.set(
+      connectionID,
+      setTimeout(() => {
+        pendingRemoteRefresh.delete(connectionID)
+        if (tasks.value.some(t => t.connection_id === connectionID)) {
+          void refreshRemote(connectionID)
+        }
+      }, 2000),
+    )
   }
 
   const detectError = ref('')
