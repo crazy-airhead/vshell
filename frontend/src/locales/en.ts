@@ -69,6 +69,7 @@ export default {
     deleteContent: 'Delete group "{name}"? Connections in this group will become ungrouped.',
     deleteDisabled: 'Cannot delete group "{name}" because it still contains connections. Please move the connections out first.',
     namePlaceholder: 'Group name',
+    nameLabel: 'Group Name',
     nameRequired: 'Group name is required',
     renamePlaceholder: 'New group name',
   },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, h } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NTree, NButton, NInputGroup, NInput, useMessage, useDialog } from 'naive-ui'
+import { NTree, useMessage, useDialog } from 'naive-ui'
 import type { TreeOption, TreeDropInfo } from 'naive-ui'
 import IconPlus from '~icons/lucide/plus'
 import IconFolder from '~icons/lucide/folder'
@@ -12,7 +12,8 @@ import IconZap from '~icons/lucide/zap'
 import { useConnectionStore } from '../../stores/connection'
 import { useTerminalStore } from '../../stores/terminal'
 import ConnectionFormModal from './ConnectionFormModal.vue'
-import type { Connection } from '../../types'
+import GroupFormModal from './GroupFormModal.vue'
+import type { Connection, Group } from '../../types'
 
 const { t } = useI18n()
 const connectionStore = useConnectionStore()
@@ -24,12 +25,10 @@ const showModal = ref(false)
 const editConn = ref<Connection | null>(null)
 const defaultGroupID = ref<string | null>(null)
 const expandedKeys = ref<string[]>([])
-const showGroupInput = ref(false)
-const newGroupName = ref('')
-const newGroupParent = ref<string | null>(null)
-const showRenameInput = ref(false)
-const renameGroupID = ref<string | null>(null)
-const renameGroupName = ref('')
+// 分组新建/重命名统一走弹窗（与连接、SSH 配置等面板一致）
+const showGroupModal = ref(false)
+const editGroup = ref<Group | null>(null)
+const groupParentID = ref<string | null>(null)
 
 onMounted(async () => {
   try {
@@ -301,22 +300,8 @@ function handleDeleteGroup(groupID: string) {
 function startRenameGroup(groupID: string) {
   const group = connectionStore.groups.find(g => g.id === groupID)
   if (!group) return
-  renameGroupID.value = groupID
-  renameGroupName.value = group.name
-  showRenameInput.value = true
-}
-
-async function confirmRenameGroup() {
-  const name = renameGroupName.value.trim()
-  if (!name || !renameGroupID.value) return
-  try {
-    await connectionStore.updateGroup(renameGroupID.value, name)
-    showRenameInput.value = false
-    renameGroupID.value = null
-    renameGroupName.value = ''
-  } catch (e: any) {
-    message.error(t('connection.failed', { error: e }))
-  }
+  editGroup.value = group
+  showGroupModal.value = true
 }
 
 function handleNew() {
@@ -332,28 +317,13 @@ function handleNewInGroup(groupID: string) {
 }
 
 function startNewGroup(parentID: string | null) {
-  newGroupParent.value = parentID
-  newGroupName.value = ''
-  showGroupInput.value = true
+  editGroup.value = null
+  groupParentID.value = parentID
+  showGroupModal.value = true
 }
 
 /* 壳层头部动作（AppShell #actions，设计语言 §4.3） */
 defineExpose({ handleNew, startNewGroup })
-
-async function confirmNewGroup() {
-  const name = newGroupName.value.trim()
-  if (!name) {
-    message.warning(t('group.nameRequired'))
-    return
-  }
-  try {
-    await connectionStore.createGroup(name, newGroupParent.value)
-    showGroupInput.value = false
-    newGroupName.value = ''
-  } catch (e: any) {
-    message.error(t('connection.failed', { error: e }))
-  }
-}
 
 function allowDrop({ dropPosition, node }: { dropPosition: 'before' | 'inside' | 'after'; node: TreeOption }) {
   if (isGroupKey(node.key as string)) {
@@ -390,34 +360,6 @@ async function handleDrop({ node, dragNode, dropPosition }: TreeDropInfo) {
       <div class="loading-bar"></div>
     </div>
 
-    <div v-if="showGroupInput" class="px-3 py-[6px] thin-border-b shrink-0">
-      <NInputGroup>
-        <NInput
-          v-model:value="newGroupName"
-          size="tiny"
-          :placeholder="t('group.namePlaceholder')"
-          @keyup.enter="confirmNewGroup"
-          @keyup.escape="showGroupInput = false"
-        />
-        <NButton size="tiny" type="primary" @click="confirmNewGroup">&#10003;</NButton>
-        <NButton size="tiny" @click="showGroupInput = false">&#10005;</NButton>
-      </NInputGroup>
-    </div>
-
-    <div v-if="showRenameInput" class="px-3 py-[6px] thin-border-b shrink-0">
-      <NInputGroup>
-        <NInput
-          v-model:value="renameGroupName"
-          size="tiny"
-          :placeholder="t('group.renamePlaceholder')"
-          @keyup.enter="confirmRenameGroup"
-          @keyup.escape="showRenameInput = false; renameGroupID = null"
-        />
-        <NButton size="tiny" type="primary" @click="confirmRenameGroup">&#10003;</NButton>
-        <NButton size="tiny" @click="showRenameInput = false; renameGroupID = null">&#10005;</NButton>
-      </NInputGroup>
-    </div>
-
     <div class="flex-1 overflow-y-auto p-2 tree-content">
       <NTree
         v-if="!loading"
@@ -437,13 +379,11 @@ async function handleDrop({ node, dragNode, dropPosition }: TreeDropInfo) {
     </div>
 
     <ConnectionFormModal v-model:show="showModal" :edit-connection="editConn" :defaultGroupID="defaultGroupID" />
+    <GroupFormModal v-model:show="showGroupModal" :edit-group="editGroup" :parent-id="groupParentID" />
   </div>
 </template>
 
 <style scoped>
-.thin-border-b { border-bottom: 1px solid var(--border-color); }
-.thin-border-t { border-top: 1px solid var(--border-color); }
-
 .loading-bar {
   position: absolute;
   bottom: -1px;

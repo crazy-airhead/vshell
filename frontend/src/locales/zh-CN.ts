@@ -69,6 +69,7 @@ export default {
     deleteContent: '确定删除分组 "{name}" 吗？分组内的连接将变为未分组。',
     deleteDisabled: '分组 "{name}" 下存在连接，无法删除。请先将连接移出后再删除。',
     namePlaceholder: '分组名称',
+    nameLabel: '分组名称',
     nameRequired: '分组名称不能为空',
     renamePlaceholder: '新分组名称',
   },
