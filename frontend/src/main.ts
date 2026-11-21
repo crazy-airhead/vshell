@@ -24,4 +24,11 @@ self.MonacoEnvironment = {
 const app = createApp(App)
 app.use(createPinia())
 app.use(i18n)
+// Surface render errors instead of letting one throwing component update
+// abort the whole scheduler flush — an uncaught render error freezes every
+// other component's DOM with no visible symptom (ISSUE-0042's cert wizard
+// freeze was exactly this: a vue-i18n compilation error in a placeholder).
+app.config.errorHandler = (err, _instance, info) => {
+  console.error('[vue]', info, err)
+}
 app.mount('#app')
