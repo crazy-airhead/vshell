@@ -5,6 +5,7 @@ import { NTree, NButton, NInputGroup, NInput, useMessage, useDialog } from 'naiv
 import type { TreeOption, TreeDropInfo } from 'naive-ui'
 import IconPlus from '~icons/lucide/plus'
 import IconFolder from '~icons/lucide/folder'
+import IconServer from '~icons/lucide/server'
 import IconPencil from '~icons/lucide/pencil'
 import IconTrash2 from '~icons/lucide/trash-2'
 import IconZap from '~icons/lucide/zap'
@@ -59,7 +60,7 @@ const treeData = computed<TreeOption[]>(() => {
     const node: TreeOption = {
       key: group.id,
       label: group.name,
-      // 分组图标 14px / 间距 4px；状态点同占位（14px 槽 + 4px），文字起点对齐
+      // 分组图标 14px / 间距 4px；连接图标同规格槽，文字起点对齐（ISSUE-0050）
       prefix: () => h(IconFolder, { width: 14, height: 14, style: 'margin-right: 4px; opacity: 0.7' }),
       children: [],
     }
@@ -80,12 +81,13 @@ const treeData = computed<TreeOption[]>(() => {
     const node: TreeOption = {
       key: conn.id,
       label: conn.name,
-      // 状态点（设计语言 §8）：外层 14px 占位槽，内层 7px 圆点显色——
-      // 有绿点 = 在线；未连接不显点但保留占位，与分组行文字起点对齐
-      prefix: () => h('span', { class: 'conn-status-dot' }, [
+      // 连接图标（ISSUE-0050）：Server 图标占 14px 槽 + 4px 间距，与分组图标
+      // 同规格，文字起点对齐；在线状态为图标左中位置 6px 徽标、与图标留
+      // 2px 间距（§7.1），离线不显徽标（沿用原状态点语义：未连接不显点）
+      prefix: () => h('span', { class: 'conn-icon' }, [
+        h(IconServer, { width: 14, height: 14, style: 'opacity: 0.7' }),
         h('span', {
-          class: 'conn-status-dot-dot',
-          style: `background:${connectionStore.connectedIDs.has(conn.id) ? 'var(--status-online)' : 'transparent'}`,
+          class: ['conn-status-badge', connectionStore.connectedIDs.has(conn.id) ? 'is-online' : ''],
         }),
       ]),
     }
@@ -423,7 +425,7 @@ async function handleDrop({ node, dragNode, dropPosition }: TreeDropInfo) {
         :expanded-keys="expandedKeys"
         :render-label="renderLabel"
         :node-props="nodeProps"
-        :indent="8"
+        :indent="14"
         selectable
         block-line
         draggable
@@ -492,9 +494,25 @@ async function handleDrop({ node, dragNode, dropPosition }: TreeDropInfo) {
   user-select: none;
   -webkit-user-select: none;
 }
-/* 状态点：外层 14px 占位槽（间距 4px，与分组图标一致，文字起点对齐）；
-   背景色只上内层 7px 圆点，未连接透明但保留占位 */
-.tree-content :deep(.conn-status-dot) {
+/* 缩进瘦身（ISSUE-0049）：Naive 每行固定渲染 1 个根级缩进垫片（顶层行也占
+   indent px）、叶子行折叠箭头 hide 后仍占 14px 宽——均为纯横向开销。
+   首垫片 display:none（各行同步左移，层级递进不变），叶子箭头占位压 0；
+   indent 取 14 使连接行文字起点（14 垫片 + 4 内距 + 状态点 18）与分组行
+   文字起点（箭头 14 + 4 内距 + 图标 18）对齐。 */
+.tree-content :deep(.n-tree-node > .n-tree-node-indent:first-child) {
+  display: none;
+}
+.tree-content :deep(.n-tree-node > .n-tree-node-switcher--hide) {
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+/* 连接图标（ISSUE-0050）：14px 槽 + 4px 间距，与分组图标槽同规格，文字起点对齐；
+   在线状态为图标左中位置 6px 徽标（--status-online），与图标留 2px 间距
+   （left −8 = 徽标 6 + 间距 2；4px 间距会让顶层未分组行探出容器内距被裁），
+   离线不显徽标 */
+.tree-content :deep(.conn-icon) {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -503,10 +521,19 @@ async function handleDrop({ node, dragNode, dropPosition }: TreeDropInfo) {
   margin-right: 4px;
   flex-shrink: 0;
 }
-.tree-content :deep(.conn-status-dot-dot) {
-  width: 7px;
-  height: 7px;
+.tree-content :deep(.conn-status-badge) {
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
+  background: var(--status-online);
+  display: none;
+}
+.tree-content :deep(.conn-status-badge.is-online) {
+  display: block;
 }
 
 /* 双行标签：名称（主色）/ host:port（次要色）上下排布，行距 1.3 */

@@ -31,6 +31,14 @@ function loadPersisted(): Partial<PersistedLayout> {
 
 const SIDEBAR_VIEWS: SidebarView[] = ['connections', 'keys', 'ssh-config', 'port-forward', 'certs']
 
+/**
+ * 左侧工具窗宽度边界（ISSUE-0048）。
+ * 下限以最宽头部为准（SSH 配置视图 4 动作钮 + 隐藏钮 + 标题完整不重叠 ≈190px），
+ * 取 250 留出内容余量；store 与热区 DraggableDivider 共用，勿再各写一份。
+ */
+export const SIDEBAR_MIN_WIDTH = 250
+export const SIDEBAR_MAX_WIDTH = 600
+
 function sanitizeSidebar(v: unknown): SidebarView | undefined {
   return SIDEBAR_VIEWS.includes(v as SidebarView) ? (v as SidebarView) : undefined
 }
@@ -41,7 +49,7 @@ export const useLayoutStore = defineStore('layout', () => {
   /** 记住「最后视图」——隐藏期间不丢失，重开恢复（岛式 §3.4） */
   const activeSidebar = ref<SidebarView>(sanitizeSidebar(saved.activeSidebar) ?? 'connections')
   const leftPanelVisible = ref(typeof saved.leftPanelVisible === 'boolean' ? saved.leftPanelVisible : true)
-  const sidebarWidth = ref(clamp(typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : 280, 150, 600))
+  const sidebarWidth = ref(clamp(typeof saved.sidebarWidth === 'number' ? saved.sidebarWidth : 280, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH))
 
   const bottomTool = ref<BottomTool | null>(null)
   const bottomHeight = ref(clamp(typeof saved.bottomHeight === 'number' ? saved.bottomHeight : 300, 80, 600))
@@ -69,7 +77,7 @@ export const useLayoutStore = defineStore('layout', () => {
   }
 
   function setSidebarWidth(w: number) {
-    sidebarWidth.value = clamp(w, 150, 600)
+    sidebarWidth.value = clamp(w, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
   }
 
   function toggleBottomTool(tool: BottomTool) {

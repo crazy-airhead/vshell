@@ -52,10 +52,11 @@ const style = computed<Record<string, string>>(() => {
       class="shrink-0 flex items-center gap-[var(--space-3)] pl-[12px] pr-[6px] border-b border-[var(--border-color)] select-none"
       :style="{ height: 'var(--toolwindow-header-h)' }"
     >
-      <!-- 标题：IDEA medium 档 = 基准−1（相对偏移，跟随用户字号缩放） -->
-      <h2 v-if="title" class="tw-title text-[var(--text-secondary)] font-normal whitespace-nowrap">{{ title }}</h2>
+      <!-- 标题：IDEA medium 档 = 基准−1（相对偏移，跟随用户字号缩放）；
+           min-w-0 + truncate 极窄时截断省略，不溢出叠压右侧按钮（ISSUE-0048 兜底） -->
+      <h2 v-if="title" class="tw-title min-w-0 truncate text-[var(--text-secondary)] font-normal">{{ title }}</h2>
 
-      <div class="ml-auto flex items-center gap-[2px]">
+      <div class="ml-auto shrink-0 flex items-center gap-[2px]">
         <slot name="actions" />
         <button
           class="icon-btn w-6 h-6"

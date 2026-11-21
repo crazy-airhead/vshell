@@ -309,6 +309,17 @@ export function GetSSHKeyUsage(name) {
 }
 
 /**
+ * HasActiveSession reports whether the connection still has live terminal
+ * sessions. The frontend polls this after closing a session to keep its
+ * online set in sync with the teardown rule above (ISSUE-0051).
+ * @param {string} connectionID
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function HasActiveSession(connectionID) {
+    return $Call.ByID(3339674315, connectionID);
+}
+
+/**
  * ImportSSHConfigHosts imports selected Host entries from ~/.ssh/config as vShell connections.
  * @param {string[]} patterns
  * @returns {$CancellablePromise<void>}

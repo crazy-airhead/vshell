@@ -6,6 +6,7 @@ import {
   ConnectSSH,
   DisconnectSSH,
   DisconnectSession,
+  HasActiveSession,
   CreateConnection,
   UpdateConnection,
   DeleteConnection,
@@ -17,6 +18,7 @@ import {
 import { AuthType, ConnectionForm } from '../../bindings/vshell/internal/models/models'
 import type { Connection, Group } from '../types'
 import { useMonitorStore } from './monitor'
+import { useSFTPStore } from './sftp'
 
 export { AuthType }
 
@@ -107,6 +109,9 @@ export const useConnectionStore = defineStore('connection', () => {
       activeConnectionID.value = id
       const monitorStore = useMonitorStore()
       await monitorStore.startMonitoring(id)
+      // 断线重连成功：SFTP 面板若已标记过期则自动重载，无需手动刷新
+      // （ISSUE-0046）。不阻塞建连流程。
+      void useSFTPStore().refreshIfStale(id)
       return sessionID
     } catch (e) {
       console.error('Failed to connect:', e)
@@ -133,6 +138,17 @@ export const useConnectionStore = defineStore('connection', () => {
   async function disconnectSession(sessionID: string, connectionID: string) {
     try {
       await DisconnectSession(sessionID, connectionID)
+      // 后端约定：某连接最后一个会话关闭即整条连接随拆（关底层 client、停
+      // 监控、关 SFTP、停端口转发，见 app.DisconnectSession）。在线集合以后端
+      // 事实收口，否则关光标签后树/状态栏残留在线（ISSUE-0051）。
+      const active = await HasActiveSession(connectionID)
+      if (!active) {
+        connectedIDs.value.delete(connectionID)
+        if (activeConnectionID.value === connectionID) {
+          activeConnectionID.value = null
+        }
+        void useMonitorStore().stopMonitoring(connectionID)
+      }
     } catch (e) {
       console.error('Failed to disconnect session:', e)
     }

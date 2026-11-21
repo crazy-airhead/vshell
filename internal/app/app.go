@@ -338,6 +338,13 @@ func (a *AppService) DisconnectSession(sessionID string, connectionID string) {
 	}
 }
 
+// HasActiveSession reports whether the connection still has live terminal
+// sessions. The frontend polls this after closing a session to keep its
+// online set in sync with the teardown rule above (ISSUE-0051).
+func (a *AppService) HasActiveSession(connectionID string) bool {
+	return a.sshManager.HasActiveSession(connectionID)
+}
+
 // --- Monitor ---
 
 func (a *AppService) StartMonitor(connectionID string) error {

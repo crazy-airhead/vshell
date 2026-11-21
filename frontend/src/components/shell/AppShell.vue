@@ -20,7 +20,7 @@ import IconRefreshCw from '~icons/lucide/refresh-cw'
 import IconKeyRound from '~icons/lucide/key-round'
 import IconPencil from '~icons/lucide/pencil'
 import IconFileInput from '~icons/lucide/file-input'
-import { useLayoutStore, type SidebarView } from '../../stores/layout'
+import { useLayoutStore, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH, type SidebarView } from '../../stores/layout'
 
 /**
  * 岛式画布（设计语言 §3）：
@@ -124,8 +124,8 @@ const leftActions = computed(() => VIEW_ACTIONS[layout.activeSidebar]())
           <DraggableDivider
             v-if="layout.leftPanelVisible"
             direction="vertical"
-            :min="150"
-            :max="600"
+            :min="SIDEBAR_MIN_WIDTH"
+            :max="SIDEBAR_MAX_WIDTH"
             :model-value="layout.sidebarWidth"
             @update:model-value="layout.setSidebarWidth"
           />
