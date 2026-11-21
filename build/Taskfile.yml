@@ -25,11 +25,10 @@ tasks:
     label: build:frontend (DEV={{.DEV}})
     summary: Build the frontend project
     dir: frontend
-    sources:
-      - "**/*"
-      - exclude: node_modules/**/*
-    generates:
-      - dist/**/*
+    # 勿加 sources/generates 增量检测：wails3 内嵌 task(v3.40.1-patched3) 对
+    # "**/*"+exclude 的判定失灵（源码改动仍报 up to date），会把陈旧 dist
+    # 经 //go:embed 打进产物（dev 走 vite 源码服务不受影响，故只在打包版复现）。
+    # 每次构建多花几秒 vite 重建，换打包版 UI 一定是最新的。
     deps:
       - task: install:frontend:deps
       - task: generate:bindings
