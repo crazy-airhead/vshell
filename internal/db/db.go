@@ -36,7 +36,7 @@ func New() (*DB, error) {
 			return
 		}
 
-		sqlDB, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+		sqlDB, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 		if err != nil {
 			initErr = err
 			return

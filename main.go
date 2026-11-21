@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"vshell/internal/app"
+	"vshell/internal/applock"
 )
 
 //go:embed all:frontend/dist
@@ -20,6 +21,18 @@ var saveIcon []byte
 var closeIcon []byte
 
 func main() {
+	// Single-instance guard: a second instance would share the SQLite store
+	// and fork the in-memory SSH state, which reads as "two identical vShell
+	// windows" to the user and wedges debugging (ISSUE-0044).
+	release, err := applock.Acquire()
+	if err != nil {
+		if applock.ErrAlreadyRunning(err) {
+			applock.AlertAlreadyRunning()
+		}
+		log.Fatal(err)
+	}
+	defer release()
+
 	svc := app.New()
 
 	wailsApp := application.New(application.Options{
