@@ -36,6 +36,7 @@ const naiveThemeOverrides = computed<GlobalThemeOverrides>(() => {
   const component = read('--bg-component', '#FFFFFF')
   const inverted = read('--bg-inverted', '#27282E')
   const radiusM = read('--radius-m', '8px')
+  const borderInput = read('--border-input', '#C9CCD6')
 
   return {
     common: {
@@ -58,6 +59,10 @@ const naiveThemeOverrides = computed<GlobalThemeOverrides>(() => {
       actionColor: component,
       hoverColor: read('--hover-gray', '#EBECF0'),
     },
+    // 输入类控件静息态边框必须用 --border-input:通用 --border-color 在暗色下
+    // 与输入框底色几乎同色,不加这条桥接 Input/Select 的边框形同虚设。
+    Input: { border: `1px solid ${borderInput}` },
+    InternalSelection: { border: `1px solid ${borderInput}` },
     Card: { borderRadius: read('--radius-l', '12px') },
     Dropdown: { borderRadius: radiusM },
     Tooltip: {
@@ -90,6 +95,10 @@ useShortcuts({
 })
 
 onMounted(() => {
+  // 连接与分组随应用启动加载一次：证书向导、端口转发等直接读 store 的
+  // 面板不再依赖连接树恰好被打开过（ISSUE-0045）。
+  connectionStore.loadConnections().catch(() => {})
+  connectionStore.loadGroups().catch(() => {})
   Events.On('menu:settings', () => {
     showSettings.value = true
   })
