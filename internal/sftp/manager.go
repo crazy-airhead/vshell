@@ -55,25 +55,40 @@ func (m *Manager) CancelAllTransfers() {
 	m.cancelMu.Unlock()
 }
 
+// GetOrCreateClient returns the SFTP client for the connection. The cached
+// client is validated against the ssh.Manager's CURRENT transport: reconnect
+// paths that don't go through the last-session cleanup (multi-tab reconnect,
+// sidebar re-connect while a dead session lingers, keepalive eviction + redial)
+// replace the SSH client under us, and a cached SFTP client still bound to the
+// dead one would fail every later operation with "connection lost" forever
+// (ISSUE-0046). Pointer identity is the contract: the ssh Manager never swaps
+// a client in place, only evicts and caches a new instance.
 func (m *Manager) GetOrCreateClient(connectionID string) (*Client, error) {
+	sshClient, err := m.sshMgr.GetSSHClient(connectionID)
+	if err != nil {
+		return nil, fmt.Errorf("get ssh client: %w", err)
+	}
+
 	m.mu.RLock()
-	if c, ok := m.clients[connectionID]; ok {
-		m.mu.RUnlock()
+	c, ok := m.clients[connectionID]
+	m.mu.RUnlock()
+	if ok && c.sshClient == sshClient {
 		return c, nil
 	}
-	m.mu.RUnlock()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Double-check after acquiring write lock
+	// Double-check after acquiring write lock: a concurrent caller may have
+	// rebuilt the client on this transport already.
 	if c, ok := m.clients[connectionID]; ok {
-		return c, nil
-	}
-
-	sshClient, err := m.sshMgr.GetSSHClient(connectionID)
-	if err != nil {
-		return nil, fmt.Errorf("get ssh client: %w", err)
+		if c.sshClient == sshClient {
+			return c, nil
+		}
+		// Bound to a replaced/dead transport — drop it and rebuild below.
+		// Close on a dead transport errors; irrelevant here.
+		delete(m.clients, connectionID)
+		_ = c.Close()
 	}
 
 	client, err := NewClient(sshClient, m.crypto, m.onEvent)

@@ -173,6 +173,14 @@
   box-sizing: border-box;
 }
 
+/* UA 样式对 <button> 固定 color: ButtonText、font 不继承，而本项目未启用
+   UnoCSS preflight——无显式样式的按钮会在深色主题下发黑、字体走 UA 默认
+   （ISSUE-0047）。组件自身的 class 规则（含 Naive UI）特异性更高，不受影响。 */
+button {
+  color: inherit;
+  font: inherit;
+}
+
 html, body {
   width: 100%;
   height: 100%;

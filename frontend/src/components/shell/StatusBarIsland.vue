@@ -95,7 +95,7 @@ function openSftp() {
         :style="{ background: activeTransfer.direction === 'upload' ? 'var(--transfer-up)' : 'var(--transfer-down)' }"
       />
       <span class="truncate max-w-[200px]">{{ activeTransfer.file_name }}</span>
-      <span class="tabular-nums">{{ activeTransfer.percent }}%</span>
+      <span class="tabular-nums">{{ Math.round(activeTransfer.percent) }}%</span>
     </button>
     <div v-else class="mx-auto" />
 

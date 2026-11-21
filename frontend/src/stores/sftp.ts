@@ -18,6 +18,8 @@ export interface SFTPPanelState {
   error: string | null
   expandedPaths: string[]
   treeCache: Record<string, SFTPFile[]>
+  /** 连接断开时置位：重连成功后据此自动重载面板（ISSUE-0046） */
+  stale: boolean
 }
 
 function createPanel(connectionID: string): SFTPPanelState {
@@ -29,6 +31,7 @@ function createPanel(connectionID: string): SFTPPanelState {
     error: null,
     expandedPaths: [],
     treeCache: {},
+    stale: false,
   }
 }
 
@@ -100,6 +103,26 @@ export const useSFTPStore = defineStore('sftp', () => {
     panels.value.delete(connectionID)
   }
 
+  /** 该连接的所有会话断开后标记面板数据过期（terminal:closed 时调用） */
+  function markPanelStale(connectionID: string) {
+    const panel = panels.value.get(connectionID)
+    if (panel) panel.stale = true
+  }
+
+  /**
+   * 重连成功后自动恢复面板：清掉断线期间的错误与旧连接的目录树缓存，
+   * 重新拉取当前目录与根树。仅在面板存在且已过期（stale / 有错误）时动作，
+   * 健康连接上的普通建连（复制标签等）不会触发多余刷新。
+   */
+  async function refreshIfStale(connectionID: string) {
+    const panel = panels.value.get(connectionID)
+    if (!panel || (!panel.stale && !panel.error)) return
+    panel.stale = false
+    panel.treeCache = {}
+    await navigateToDir(connectionID, panel.currentPath)
+    await loadTreeDir(connectionID, '/')
+  }
+
   return {
     panels,
     treeVersion,
@@ -109,5 +132,7 @@ export const useSFTPStore = defineStore('sftp', () => {
     loadTreeDir,
     toggleExpandPath,
     closePanel,
+    markPanelStale,
+    refreshIfStale,
   }
 })

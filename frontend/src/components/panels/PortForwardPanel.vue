@@ -279,8 +279,14 @@ defineExpose({
         <NEmpty :description="t('portForward.noForwards')" size="small" />
       </div>
       <NCollapse v-else>
-        <NCollapseItem v-for="group in groupedForwards" :key="group.connectionID" :name="group.connectionID"
-          :title="group.connectionHost ? `${group.connectionName}  ·  ${group.connectionHost}` : group.connectionName">
+        <NCollapseItem v-for="group in groupedForwards" :key="group.connectionID" :name="group.connectionID">
+          <template #header>
+            <div class="min-w-0">
+              <div class="truncate">{{ group.connectionName }}</div>
+              <div v-if="group.connectionHost" class="truncate"
+                style="color: var(--text-muted); font-size: var(--font-size-xs)">{{ group.connectionHost }}</div>
+            </div>
+          </template>
           <template #header-extra>
             <span class="text-[11px] text-[var(--text-secondary)]">{{ group.items.length }} {{ t('portForward.rules') }}</span>
           </template>

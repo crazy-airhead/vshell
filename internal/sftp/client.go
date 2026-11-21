@@ -36,6 +36,10 @@ type TransferProgress struct {
 }
 
 type Client struct {
+	// sshClient is the transport this SFTP client was opened on. The manager
+	// compares it against the ssh.Manager's current instance to detect a
+	// replaced (reconnected) transport — see GetOrCreateClient (ISSUE-0046).
+	sshClient  *ssh.Client
 	sftpClient *sftp.Client
 	crypto     *crypto.CryptoService
 	onEvent    func(string, any)
@@ -49,6 +53,7 @@ func NewClient(sshClient *ssh.Client, cryptoSvc *crypto.CryptoService, onEvent f
 	}
 
 	return &Client{
+		sshClient:  sshClient,
 		sftpClient: sc,
 		crypto:     cryptoSvc,
 		onEvent:    onEvent,

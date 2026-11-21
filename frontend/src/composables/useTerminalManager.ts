@@ -1,6 +1,7 @@
 import { Terminal } from '@xterm/xterm'
 import { Events } from '@wailsio/runtime'
 import { useTerminalStore } from '../stores/terminal'
+import { useSFTPStore } from '../stores/sftp'
 import i18n from '../locales'
 
 const terminals = new Map<string, Terminal>()
@@ -26,6 +27,12 @@ function ensureListener() {
       const term = terminals.get(d.sessionID)
       if (term) {
         term.write(`\r\n\x1b[33m${i18n.global.t('tab.disconnectedNotice')}\x1b[0m\r\n`)
+      }
+      // 该连接已无存活会话：SFTP 面板数据随连接一并过期，重连成功后
+      // 由 refreshIfStale 自动重载（ISSUE-0046）。
+      const connID = terminalStore.tabs.find(t => t.id === d.sessionID)?.connectionID
+      if (connID && !terminalStore.tabs.some(t => t.connectionID === connID && t.connected)) {
+        useSFTPStore().markPanelStale(connID)
       }
     }
   })
