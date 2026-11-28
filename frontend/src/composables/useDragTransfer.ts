@@ -32,6 +32,10 @@ let startY = 0
 let sourceItem: any = null
 let sourceOptions: SourceOptions | null = null
 let capturedPointerId: number | null = null
+// pointerdown 时的修饰键：普通点击由 pointerup 重新派发合成 click
+// （指针已被 overlay 捕获），合成事件必须带回修饰键，否则 ⌘/Ctrl/Shift
+// 多选永远收不到修饰符（多选「从未生效」的根因，0054 第 2 轮）。
+let startModifiers = { ctrl: false, meta: false, shift: false, alt: false }
 
 const dropTargets = new Map<HTMLElement, DropConfig>()
 
@@ -191,7 +195,14 @@ function onPointerUp(e: PointerEvent) {
     if (!wasDrag) {
       const el = document.elementFromPoint(startX, startY)
       if (el) {
-        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        el.dispatchEvent(new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: startModifiers.ctrl,
+          metaKey: startModifiers.meta,
+          shiftKey: startModifiers.shift,
+          altKey: startModifiers.alt,
+        }))
       }
     }
   } catch (err) {
@@ -271,6 +282,7 @@ export function useDragSource(options: SourceOptions) {
 
     startX = e.clientX
     startY = e.clientY
+    startModifiers = { ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey }
     active = true
     dragging = false
     sourceItem = item

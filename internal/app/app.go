@@ -716,6 +716,12 @@ func (a *AppService) SFTPStat(connectionID, path string) (*sftp.FileInfo, error)
 	return a.sftpManager.Stat(connectionID, path)
 }
 
+// SFTPGetwd returns the remote home directory (SFTP server process cwd) for
+// expanding "~" prompt paths — the SFTP protocol itself does no tilde expansion.
+func (a *AppService) SFTPGetwd(connectionID string) (string, error) {
+	return a.sftpManager.Getwd(connectionID)
+}
+
 // --- Local File System ---
 
 type LocalFileInfo struct {

@@ -561,6 +561,18 @@ func (c *Client) Stat(path string) (*FileInfo, error) {
 	}, nil
 }
 
+// Getwd returns the SFTP server process's working directory — the remote
+// user's home in practice. Prompts render home as "~", but the SFTP protocol
+// does no tilde expansion, so the cwd-follow needs this to resolve "~/x"
+// candidates into absolute paths before Stat.
+func (c *Client) Getwd() (string, error) {
+	wd, err := c.sftpClient.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("getwd: %w", err)
+	}
+	return wd, nil
+}
+
 type FileInfo struct {
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`

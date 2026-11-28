@@ -27,7 +27,7 @@ import { useSettingsStore } from '../../stores/settings'
 import { useLayoutStore } from '../../stores/layout'
 import type { SFTPFile } from '../../stores/sftp'
 import type { TransferProgress } from '../../stores/transfers'
-import { SFTPUpload, SFTPDownload, SFTPDelete, SFTPReadFileContent, SFTPCancelTransfers, SFTPRename, SFTPMkdir, SFTPStat, GetHomeDir, ListLocalDir, DeleteLocalFile, RenameLocalFile, CreateLocalDir, ReadLocalFileContent, OpenInFileManager } from '../../../bindings/vshell/internal/app/appservice'
+import { SFTPUpload, SFTPDownload, SFTPDelete, SFTPReadFileContent, SFTPCancelTransfers, SFTPRename, SFTPMkdir, SFTPStat, SFTPGetwd, GetHomeDir, ListLocalDir, DeleteLocalFile, RenameLocalFile, CreateLocalDir, ReadLocalFileContent, OpenInFileManager } from '../../../bindings/vshell/internal/app/appservice'
 import { useDragSource, useDropTarget } from '../../composables/useDragTransfer'
 import { useContextMenu } from '../../composables/useContextMenu'
 import { usePathHistory } from '../../composables/usePathHistory'
@@ -267,7 +267,22 @@ function checkRemoteDblClick(file: SFTPFile): boolean {
   return false
 }
 
+function clearRemoteDblClick() {
+  lastRemoteClickTime = 0
+  lastRemoteClickName = ''
+}
+
+function isMultiSelectClick(e: MouseEvent): boolean {
+  return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+}
+
 function handleRemoteNameClick(file: SFTPFile, e: MouseEvent) {
+  if (isMultiSelectClick(e)) {
+    // 修饰键点击（多选）永不构成双击，⌘+同行两击=toggle on/off
+    clearRemoteDblClick()
+    toggleRemoteSelect(file, e)
+    return
+  }
   if (checkRemoteDblClick(file)) {
     if (file.is_dir) navigateToRemoteDir(file)
     else handleRemoteRowDblClick(file)
@@ -277,6 +292,11 @@ function handleRemoteNameClick(file: SFTPFile, e: MouseEvent) {
 }
 
 function handleRemoteRowClick(file: SFTPFile, e: MouseEvent) {
+  if (isMultiSelectClick(e)) {
+    clearRemoteDblClick()
+    toggleRemoteSelect(file, e)
+    return
+  }
   if (checkRemoteDblClick(file)) {
     if (file.is_dir) navigateToRemoteDir(file)
     else handleRemoteRowDblClick(file)
@@ -628,7 +648,17 @@ function checkLocalDblClick(entry: LocalEntry): boolean {
   return false
 }
 
+function clearLocalDblClick() {
+  lastLocalClickTime = 0
+  lastLocalClickName = ''
+}
+
 function handleLocalNameClick(entry: LocalEntry, e: MouseEvent) {
+  if (isMultiSelectClick(e)) {
+    clearLocalDblClick()
+    toggleLocalSelect(entry, e)
+    return
+  }
   if (checkLocalDblClick(entry)) {
     if (entry.is_dir) navigateLocalTo(entry.path)
     else handleLocalRowDblClick(entry)
@@ -638,6 +668,11 @@ function handleLocalNameClick(entry: LocalEntry, e: MouseEvent) {
 }
 
 function handleLocalRowClick(entry: LocalEntry, e: MouseEvent) {
+  if (isMultiSelectClick(e)) {
+    clearLocalDblClick()
+    toggleLocalSelect(entry, e)
+    return
+  }
   if (checkLocalDblClick(entry)) {
     if (entry.is_dir) navigateLocalTo(entry.path)
     else handleLocalRowDblClick(entry)
@@ -840,7 +875,7 @@ function onRemoteRowContext(file: SFTPFile, e: MouseEvent) {
   opts.push(
     { label: t('sftp.delete'), key: 'remote:delete' },
     { label: t('sftp.ctxCopyPath'), key: 'remote:copypath' },
-    { type: 'separator', key: 'r-sep1' },
+    { type: 'divider', key: 'r-sep1' },
     { label: t('sftp.ctxSelectAll'), key: 'remote:selectall' },
     { label: t('sftp.ctxRefresh'), key: 'remote:refresh' },
   )
@@ -873,7 +908,7 @@ function onLocalRowContext(entry: LocalEntry, e: MouseEvent) {
     { label: t('sftp.delete'), key: 'local:delete' },
     { label: t('sftp.ctxCopyPath'), key: 'local:copypath' },
     { label: t('sftp.openInFileManager'), key: 'local:openinfm' },
-    { type: 'separator', key: 'l-sep1' },
+    { type: 'divider', key: 'l-sep1' },
     { label: t('sftp.ctxSelectAll'), key: 'local:selectall' },
     { label: t('sftp.ctxRefresh'), key: 'local:refresh' },
   )
@@ -954,6 +989,29 @@ const activeSessionCwd = computed<SessionCwd | undefined>(() => {
 
 let followTimer: number | null = null
 
+// 远端 home：SFTP 协议不展开 "~"，prompt 候选里的 ~/x 必须先展开成绝对路径
+// 再 Stat 校验（第 2 轮实机验收修复——否则 home 及其子目录提示符永远不跟随）
+const remoteHome = ref('')
+let remoteHomeLoading = false
+
+async function ensureRemoteHome(): Promise<string> {
+  if (remoteHome.value) return remoteHome.value
+  if (remoteHomeLoading) return ''
+  remoteHomeLoading = true
+  try {
+    remoteHome.value = await SFTPGetwd(props.connectionID)
+  } catch { /* 取不到则保持原样，候选照常走 Stat 校验 */ }
+  remoteHomeLoading = false
+  return remoteHome.value
+}
+
+function expandTildePath(path: string, home: string): string {
+  if (!home) return path
+  if (path === '~') return home
+  if (path.startsWith('~/')) return home + path.slice(1)
+  return path
+}
+
 function followCwd(cwd: SessionCwd | undefined) {
   if (!cwd) return
   if (!settingsStore.sftpFollowTerminal) return
@@ -966,11 +1024,13 @@ function followCwd(cwd: SessionCwd | undefined) {
   followTimer = window.setTimeout(async () => {
     followTimer = null
     try {
-      const info = await SFTPStat(props.connectionID, cwd.path)
+      const home = cwd.path.startsWith('~') ? await ensureRemoteHome() : ''
+      const target = expandTildePath(cwd.path, home)
+      const info = await SFTPStat(props.connectionID, target)
       if (!info?.is_dir) return
       // 等待期间用户手动导航过则不跟（以目录是否仍等于调度时的值为准）
       if (sftpStore.getPanel(props.connectionID).currentPath !== fromPath) return
-      navigateRemoteTo(cwd.path)
+      navigateRemoteTo(target)
     } catch { /* 候选路径不存在 → 丢弃 */ }
   }, delay)
 }

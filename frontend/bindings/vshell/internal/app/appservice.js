@@ -548,6 +548,16 @@ export function SFTPDownload(connectionID, remotePath, localPath) {
 }
 
 /**
+ * SFTPGetwd returns the remote home directory (SFTP server process cwd) for
+ * expanding "~" prompt paths — the SFTP protocol itself does no tilde expansion.
+ * @param {string} connectionID
+ * @returns {$CancellablePromise<string>}
+ */
+export function SFTPGetwd(connectionID) {
+    return $Call.ByID(2424910163, connectionID);
+}
+
+/**
  * SFTPMkdir creates a single remote directory.
  * @param {string} connectionID
  * @param {string} path
