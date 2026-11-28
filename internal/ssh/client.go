@@ -72,7 +72,7 @@ func (m *Manager) Connect(conn *models.Connection, sessionID string) (*Session, 
 		return nil, err
 	}
 
-	session, err := m.newSession(client, sessionID, m.onEvent)
+	session, err := m.newSession(client, conn.ID, sessionID, m.onEvent)
 	if err != nil {
 		if !isConnLevelError(err) {
 			// 服务端拒绝新会话（如 sshd MaxSessions 上限）：client 本身是活的，
@@ -85,7 +85,7 @@ func (m *Manager) Connect(conn *models.Connection, sessionID string) (*Session, 
 		if err != nil {
 			return nil, err
 		}
-		session, err = m.newSession(client, sessionID, m.onEvent)
+		session, err = m.newSession(client, conn.ID, sessionID, m.onEvent)
 		if err != nil {
 			if isConnLevelError(err) {
 				m.evictClient(conn.ID, client)

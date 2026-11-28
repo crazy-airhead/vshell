@@ -700,6 +700,22 @@ func (a *AppService) SFTPCancelTransfers() {
 	a.sftpManager.CancelAllTransfers()
 }
 
+// SFTPRename renames a remote file or directory. Servers refuse overwriting an
+// existing target — the error surfaces to the frontend as-is.
+func (a *AppService) SFTPRename(connectionID, oldPath, newPath string) error {
+	return a.sftpManager.Rename(connectionID, oldPath, newPath)
+}
+
+// SFTPMkdir creates a single remote directory.
+func (a *AppService) SFTPMkdir(connectionID, path string) error {
+	return a.sftpManager.Mkdir(connectionID, path)
+}
+
+// SFTPStat probes a remote path's existence and type (cwd-follow validation).
+func (a *AppService) SFTPStat(connectionID, path string) (*sftp.FileInfo, error) {
+	return a.sftpManager.Stat(connectionID, path)
+}
+
 // --- Local File System ---
 
 type LocalFileInfo struct {
@@ -734,6 +750,16 @@ func (a *AppService) ListLocalDir(dirPath string) ([]LocalFileInfo, error) {
 
 func (a *AppService) DeleteLocalFile(localPath string) error {
 	return os.RemoveAll(localPath)
+}
+
+// RenameLocalFile renames (moves) a local file or directory.
+func (a *AppService) RenameLocalFile(oldPath, newPath string) error {
+	return os.Rename(oldPath, newPath)
+}
+
+// CreateLocalDir creates a local directory (parents included).
+func (a *AppService) CreateLocalDir(path string) error {
+	return os.MkdirAll(path, 0755)
 }
 
 const maxLocalEditSize = 5 * 1024 * 1024 // 5MB

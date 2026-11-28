@@ -172,6 +172,32 @@ export default {
     transferDetails: 'Transfer details',
     cancelled: 'Cancelled',
     noActiveTransfers: 'No active transfers',
+    // 0052 inline rename / new folder
+    rename: 'Rename',
+    renameFailed: 'Rename failed: {error}',
+    newFolder: 'New Folder',
+    newFolderFailed: 'Failed to create folder: {error}',
+    invalidName: 'Name cannot be empty or contain /',
+    nameExists: '"{name}" already exists',
+    folderCreated: 'Folder "{name}" created',
+    renamed: 'Renamed to "{name}"',
+    // 0053 context menu
+    ctxOpen: 'Open',
+    ctxOpenInEditor: 'Open in Editor',
+    ctxCopyPath: 'Copy Path',
+    ctxRefresh: 'Refresh',
+    ctxSelectAll: 'Select All',
+    pathCopied: 'Path copied',
+    // 0054 multi-select
+    selectedCount: '{n} selected',
+    // 0055 path navigation
+    navBack: 'Back',
+    navForward: 'Forward',
+    navUp: 'Parent Directory',
+    editPath: 'Edit Path',
+    breadcrumbMore: '…',
+    // 0056 terminal cwd follow
+    followTerminal: 'Follow terminal directory',
   },
   keys: {
     title: 'SSH Keys',

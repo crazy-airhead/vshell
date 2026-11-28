@@ -18,6 +18,7 @@ type Session struct {
 	session     *ssh.Session
 	stdinWriter io.WriteCloser
 	onEvent     func(string, any)
+	cwdTracker  *cwdTracker
 	closeOnce   sync.Once
 	done        chan struct{}
 }
@@ -26,7 +27,7 @@ type Session struct {
 // bounded (newSessionBounded): a half-dead cached client must surface as an
 // error — which Connect treats as conn-level and evicts + re-dials — not as
 // a permanent hang.
-func (m *Manager) newSession(client *ssh.Client, sessionID string, onEvent func(string, any)) (*Session, error) {
+func (m *Manager) newSession(client *ssh.Client, connectionID, sessionID string, onEvent func(string, any)) (*Session, error) {
 	sess, err := m.newSessionBounded(client, newSessionTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("new ssh session: %w", err)
@@ -72,11 +73,16 @@ func (m *Manager) newSession(client *ssh.Client, sessionID string, onEvent func(
 		session:     sess,
 		stdinWriter: stdin,
 		onEvent:     onEvent,
+		cwdTracker:  newCwdTracker(sessionID, connectionID, onEvent),
 		done:        make(chan struct{}),
 	}
 
 	stdoutFW := newFlushingWriter(sessionID, "terminal:stdout", onEvent)
 	stderrFW := newFlushingWriter(sessionID, "terminal:stderr", onEvent)
+
+	// cwd tracking rides the stdout stream only (stderr never carries OSC7
+	// or prompts, and mixing both would corrupt the line-end heuristic).
+	stdoutFW.onData = s.cwdTracker.Scan
 
 	go func() {
 		io.Copy(stdoutFW, stdoutPipe)
@@ -105,6 +111,9 @@ func (s *Session) ID() string {
 
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
+		if s.cwdTracker != nil {
+			s.cwdTracker.Stop()
+		}
 		s.stdinWriter.Close()
 		s.session.Close()
 	})
@@ -130,6 +139,9 @@ type flushingWriter struct {
 	sessionID   string
 	eventName   string
 	onEvent     func(string, any)
+	// onData, when set, is called with each flushed chunk (flushingWriter's
+	// own copy — safe to retain). The stdout writer hooks the cwdTracker here.
+	onData      func([]byte)
 	mu          sync.Mutex
 	pending     []byte
 	flushTicker *time.Ticker
@@ -170,6 +182,9 @@ func (fw *flushingWriter) doFlush() {
 	data := make([]byte, len(fw.pending))
 	copy(data, fw.pending)
 	fw.pending = fw.pending[:0]
+	if fw.onData != nil {
+		fw.onData(data)
+	}
 	fw.onEvent(fw.eventName, map[string]any{
 		"sessionID": fw.sessionID,
 		"data":      string(data),

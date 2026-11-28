@@ -172,6 +172,32 @@ export default {
     transferDetails: '传输详情',
     cancelled: '已取消',
     noActiveTransfers: '无活动传输',
+    // 0052 行内重命名 / 新建目录
+    rename: '重命名',
+    renameFailed: '重命名失败: {error}',
+    newFolder: '新建目录',
+    newFolderFailed: '新建目录失败: {error}',
+    invalidName: '名称不能为空，且不能包含 /',
+    nameExists: '"{name}" 已存在',
+    folderCreated: '已创建目录 "{name}"',
+    renamed: '已重命名为 "{name}"',
+    // 0053 右键菜单
+    ctxOpen: '打开',
+    ctxOpenInEditor: '用编辑器打开',
+    ctxCopyPath: '复制路径',
+    ctxRefresh: '刷新',
+    ctxSelectAll: '全选',
+    pathCopied: '路径已复制',
+    // 0054 多选
+    selectedCount: '已选 {n} 项',
+    // 0055 路径导航
+    navBack: '后退',
+    navForward: '前进',
+    navUp: '上级目录',
+    editPath: '编辑路径',
+    breadcrumbMore: '…',
+    // 0056 终端目录跟随
+    followTerminal: '跟随终端目录',
   },
   keys: {
     title: '密钥管理',

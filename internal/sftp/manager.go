@@ -198,6 +198,30 @@ func (m *Manager) WriteFileContent(connectionID, remotePath, content string) err
 	return client.WriteFileContent(remotePath, content)
 }
 
+func (m *Manager) Rename(connectionID, oldPath, newPath string) error {
+	client, err := m.GetOrCreateClient(connectionID)
+	if err != nil {
+		return err
+	}
+	return client.Rename(oldPath, newPath)
+}
+
+func (m *Manager) Mkdir(connectionID, path string) error {
+	client, err := m.GetOrCreateClient(connectionID)
+	if err != nil {
+		return err
+	}
+	return client.Mkdir(path)
+}
+
+func (m *Manager) Stat(connectionID, path string) (*FileInfo, error) {
+	client, err := m.GetOrCreateClient(connectionID)
+	if err != nil {
+		return nil, err
+	}
+	return client.Stat(path)
+}
+
 func (m *Manager) CloseClient(connectionID string) {
 	m.mu.Lock()
 	c, ok := m.clients[connectionID]

@@ -69,6 +69,15 @@ export function CreateGroup(id, name, parentID, sortOrder) {
 }
 
 /**
+ * CreateLocalDir creates a local directory (parents included).
+ * @param {string} path
+ * @returns {$CancellablePromise<void>}
+ */
+export function CreateLocalDir(path) {
+    return $Call.ByID(1734683803, path);
+}
+
+/**
  * @param {string} name
  * @param {string} connectionID
  * @param {string} fwdType
@@ -493,6 +502,16 @@ export function ReadSSHKeyContent(name, kind) {
 }
 
 /**
+ * RenameLocalFile renames (moves) a local file or directory.
+ * @param {string} oldPath
+ * @param {string} newPath
+ * @returns {$CancellablePromise<void>}
+ */
+export function RenameLocalFile(oldPath, newPath) {
+    return $Call.ByID(2798393912, oldPath, newPath);
+}
+
+/**
  * RenameSSHKey renames a key file and its .pub companion in ~/.ssh.
  * @param {string} oldName
  * @param {string} newName
@@ -529,6 +548,16 @@ export function SFTPDownload(connectionID, remotePath, localPath) {
 }
 
 /**
+ * SFTPMkdir creates a single remote directory.
+ * @param {string} connectionID
+ * @param {string} path
+ * @returns {$CancellablePromise<void>}
+ */
+export function SFTPMkdir(connectionID, path) {
+    return $Call.ByID(1281387335, connectionID, path);
+}
+
+/**
  * @param {string} connectionID
  * @param {string} path
  * @returns {$CancellablePromise<sftp$0.FileInfo[]>}
@@ -546,6 +575,30 @@ export function SFTPReadDir(connectionID, path) {
  */
 export function SFTPReadFileContent(connectionID, remotePath) {
     return $Call.ByID(2657354111, connectionID, remotePath);
+}
+
+/**
+ * SFTPRename renames a remote file or directory. Servers refuse overwriting an
+ * existing target — the error surfaces to the frontend as-is.
+ * @param {string} connectionID
+ * @param {string} oldPath
+ * @param {string} newPath
+ * @returns {$CancellablePromise<void>}
+ */
+export function SFTPRename(connectionID, oldPath, newPath) {
+    return $Call.ByID(3943940022, connectionID, oldPath, newPath);
+}
+
+/**
+ * SFTPStat probes a remote path's existence and type (cwd-follow validation).
+ * @param {string} connectionID
+ * @param {string} path
+ * @returns {$CancellablePromise<sftp$0.FileInfo | null>}
+ */
+export function SFTPStat(connectionID, path) {
+    return $Call.ByID(318462198, connectionID, path).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType31($result);
+    }));
 }
 
 /**
@@ -766,3 +819,4 @@ const $$createType27 = $models.SSHConfigEntry.createFrom;
 const $$createType28 = $Create.Array($$createType27);
 const $$createType29 = sftp$0.FileInfo.createFrom;
 const $$createType30 = $Create.Array($$createType29);
+const $$createType31 = $Create.Nullable($$createType29);

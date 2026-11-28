@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NTree, NButton, useDialog, useMessage } from 'naive-ui'
-import type { TreeOption } from 'naive-ui'
+import { NTree, NButton, NDropdown, useDialog, useMessage } from 'naive-ui'
+import type { DropdownOption, TreeOption } from 'naive-ui'
 import { Events } from '@wailsio/runtime'
 import IconRefreshCw from '~icons/lucide/refresh-cw'
 import IconDownload from '~icons/lucide/download'
@@ -12,14 +12,26 @@ import IconFolder from '~icons/lucide/folder'
 import IconFile from '~icons/lucide/file'
 import IconFolderOpen from '~icons/lucide/folder-open'
 import IconX from '~icons/lucide/x'
+import IconChevronLeft from '~icons/lucide/chevron-left'
+import IconChevronRight from '~icons/lucide/chevron-right'
+import IconArrowUp from '~icons/lucide/arrow-up'
+import IconPencil from '~icons/lucide/pencil'
+import IconFolderPlus from '~icons/lucide/folder-plus'
+import IconLocateFixed from '~icons/lucide/locate-fixed'
 import { useSFTPStore } from '../../stores/sftp'
 import { useTransferStore } from '../../stores/transfers'
 import { useTerminalStore } from '../../stores/terminal'
+import type { SessionCwd } from '../../stores/terminal'
 import { useConnectionStore } from '../../stores/connection'
+import { useSettingsStore } from '../../stores/settings'
+import { useLayoutStore } from '../../stores/layout'
 import type { SFTPFile } from '../../stores/sftp'
 import type { TransferProgress } from '../../stores/transfers'
-import { SFTPUpload, SFTPDownload, SFTPDelete, SFTPReadFileContent, SFTPCancelTransfers, GetHomeDir, ListLocalDir, DeleteLocalFile, ReadLocalFileContent, OpenInFileManager } from '../../../bindings/vshell/internal/app/appservice'
+import { SFTPUpload, SFTPDownload, SFTPDelete, SFTPReadFileContent, SFTPCancelTransfers, SFTPRename, SFTPMkdir, SFTPStat, GetHomeDir, ListLocalDir, DeleteLocalFile, RenameLocalFile, CreateLocalDir, ReadLocalFileContent, OpenInFileManager } from '../../../bindings/vshell/internal/app/appservice'
 import { useDragSource, useDropTarget } from '../../composables/useDragTransfer'
+import { useContextMenu } from '../../composables/useContextMenu'
+import { usePathHistory } from '../../composables/usePathHistory'
+import { writeClipboard } from '../../utils/clipboard'
 import { isEditableFile } from '../../utils/fileType'
 import DraggableDivider from '../common/DraggableDivider.vue'
 
@@ -29,6 +41,8 @@ const sftpStore = useSFTPStore()
 const transferStore = useTransferStore()
 const terminalStore = useTerminalStore()
 const connectionStore = useConnectionStore()
+const settingsStore = useSettingsStore()
+const layoutStore = useLayoutStore()
 const dialog = useDialog()
 const message = useMessage()
 
@@ -44,7 +58,19 @@ const loadingRemoteFile = ref(false)
 const selectedRemote = ref(new Set<string>())
 const remoteSortKey = ref<'name' | 'size' | 'time'>('name')
 const remoteSortAsc = ref(true)
-const remoteDir = ref('')
+// 下载目标目录跟随本地侧当前目录（本地加载后由 navigateLocalTo 写入）
+const localTargetDir = ref('')
+// 0055 路径历史（组件常挂载，显隐切换不丢状态）
+const remoteHist = usePathHistory('/')
+// 0055 面包屑中段折叠
+const remoteShowFullCrumbs = ref(false)
+// 0052 行内重命名 / 新建目录（互斥，共用 renameValue 与输入框 ref）
+const renamingRemote = ref<string | null>(null) // 完整远端路径
+const creatingRemoteFolder = ref(false)
+const renameValue = ref('')
+let renameCancelled = false
+let renameInputEl: HTMLInputElement | null = null
+let remotePathEditEl: HTMLInputElement | null = null
 
 const sortedRemoteFiles = computed(() => {
   const p = sftpStore.getPanel(props.connectionID)
@@ -91,15 +117,53 @@ const remotePathParts = computed(() => {
   }))
 })
 
-function navigateRemoteTo(dirPath: string) {
+// 0055 长路径中段折叠：>5 段时显示 首段 + … + 末 3 段，点 … 展开
+const remoteCrumbs = computed(() => {
+  const parts = remotePathParts.value
+  if (remoteShowFullCrumbs.value || parts.length <= 5) return parts
+  return [...parts.slice(0, 1), ...parts.slice(-3)]
+})
+const remoteCollapsedCount = computed(() => {
+  if (remoteShowFullCrumbs.value || remotePathParts.value.length <= 5) return 0
+  return remotePathParts.value.length - 4
+})
+const remoteParentPath = computed(() => {
+  const parts = remotePathParts.value
+  if (parts.length === 0) return null
+  return parts.length === 1 ? '/' : parts[parts.length - 2].path
+})
+
+function navigateRemoteTo(dirPath: string, opts: { pushHistory?: boolean } = {}) {
+  const { pushHistory = true } = opts
   selectedRemote.value = new Set()
+  if (pushHistory) remoteHist.push(dirPath)
+  remoteShowFullCrumbs.value = false
   sftpStore.navigateToDir(props.connectionID, dirPath)
   rebuildTree()
+}
+
+function remoteNavBack() {
+  const target = remoteHist.back()
+  if (target) navigateRemoteTo(target, { pushHistory: false })
+}
+
+function remoteNavForward() {
+  const target = remoteHist.forward()
+  if (target) navigateRemoteTo(target, { pushHistory: false })
+}
+
+function remoteNavUp() {
+  if (remoteParentPath.value) navigateRemoteTo(remoteParentPath.value)
+}
+
+function setRemotePathEditEl(el: any) {
+  remotePathEditEl = el
 }
 
 function startRemoteEdit() {
   editRemotePath.value = sftpStore.getPanel(props.connectionID).currentPath
   editingRemotePath.value = true
+  nextTick(() => remotePathEditEl?.focus())
 }
 
 function commitRemoteEdit() {
@@ -145,14 +209,47 @@ function remoteFilePath(name: string): string {
   return p.currentPath === '/' ? `/${name}` : `${p.currentPath}/${name}`
 }
 
+// 0054 shift 范围选（Finder 语义：锚点到此处整体替换）；Ctrl/⌘ 切换；单击重选
+let remoteAnchorIndex = -1
+
 function toggleRemoteSelect(file: SFTPFile, e: MouseEvent) {
+  const list = sortedRemoteFiles.value
+  const idx = list.findIndex(f => f.name === file.name)
   const fp = remoteFilePath(file.name)
+  if (e.shiftKey && remoteAnchorIndex >= 0 && idx >= 0) {
+    const [a, b] = idx < remoteAnchorIndex ? [idx, remoteAnchorIndex] : [remoteAnchorIndex, idx]
+    const next = new Set<string>()
+    for (let i = a; i <= b; i++) next.add(remoteFilePath(list[i].name))
+    selectedRemote.value = next
+    return
+  }
+  if (idx >= 0) remoteAnchorIndex = idx
   if (e.ctrlKey || e.metaKey) {
-    if (selectedRemote.value.has(fp)) selectedRemote.value.delete(fp)
-    else selectedRemote.value.add(fp)
+    const next = new Set(selectedRemote.value)
+    if (next.has(fp)) next.delete(fp)
+    else next.add(fp)
+    selectedRemote.value = next
   } else {
     selectedRemote.value = new Set([fp])
   }
+}
+
+function selectAllRemote() {
+  selectedRemote.value = new Set(sortedRemoteFiles.value.map(f => remoteFilePath(f.name)))
+}
+
+function onRemoteListKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    selectAllRemote()
+  } else if (e.key === 'Escape') {
+    selectedRemote.value = new Set()
+  }
+}
+
+function onRemoteListClick(e: MouseEvent) {
+  // 只有点在列表空白处（表格行之外）才清空选择
+  if (e.target === e.currentTarget) selectedRemote.value = new Set()
 }
 
 let lastRemoteClickTime = 0
@@ -193,7 +290,7 @@ function navigateToRemoteDir(file: SFTPFile) {
   if (!expandedKeys.value.includes(sftpStore.getPanel(props.connectionID).currentPath)) {
     expandedKeys.value = [...expandedKeys.value, sftpStore.getPanel(props.connectionID).currentPath]
   }
-  sftpStore.navigateToDir(props.connectionID, newPath)
+  navigateRemoteTo(newPath)
 }
 
 async function handleRemoteRowDblClick(file: SFTPFile) {
@@ -251,9 +348,119 @@ async function refreshRemote() {
   const p = sftpStore.getPanel(props.connectionID)
   p.treeCache = {}
   selectedRemote.value = new Set()
+  remoteAnchorIndex = -1
   await sftpStore.navigateToDir(props.connectionID, p.currentPath)
   await sftpStore.loadTreeDir(props.connectionID, '/')
   rebuildTree()
+}
+
+// ---------- 0052 行内重命名 / 新建目录（远端） ----------
+function setRenameInputEl(el: any) {
+  renameInputEl = el
+}
+
+function focusRenameInput(selectLen = 0) {
+  nextTick(() => {
+    if (!renameInputEl) return
+    renameInputEl.focus()
+    if (selectLen > 0) renameInputEl.setSelectionRange(0, selectLen)
+    else renameInputEl.select()
+  })
+}
+
+function startRenameEdit(value: string) {
+  // 重命名与新建目录互斥，共用同一输入框
+  creatingRemoteFolder.value = false
+  creatingLocalFolder.value = false
+  renamingRemote.value = null
+  renamingLocal.value = null
+  renameCancelled = false
+  renameValue.value = value
+}
+
+function basenameSelectLen(name: string): number {
+  // Finder 式预选主名（不含扩展名）；以 . 开头的隐藏文件全选
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return name.length
+  return dot
+}
+
+function startRemoteRename(file: SFTPFile) {
+  startRenameEdit(file.name)
+  renamingRemote.value = remoteFilePath(file.name)
+  focusRenameInput(basenameSelectLen(file.name))
+}
+
+function startRemoteMkdir() {
+  startRenameEdit(t('sftp.newFolder'))
+  creatingRemoteFolder.value = true
+  focusRenameInput()
+}
+
+async function commitRemoteRename() {
+  if (!renamingRemote.value) return
+  const oldPath = renamingRemote.value
+  const oldName = oldPath.split('/').pop() || ''
+  const newName = renameValue.value.trim()
+  const wasCancelled = renameCancelled
+  renamingRemote.value = null
+  renameCancelled = false
+  if (wasCancelled || !newName || newName.includes('/') || newName === oldName) return
+  const p = sftpStore.getPanel(props.connectionID)
+  const newPath = p.currentPath === '/' ? `/${newName}` : `${p.currentPath}/${newName}`
+  try {
+    const existing = await SFTPStat(props.connectionID, newPath).catch(() => null)
+    if (existing) {
+      message.error(t('sftp.nameExists', { name: newName }))
+      return
+    }
+    await SFTPRename(props.connectionID, oldPath, newPath)
+    message.success(t('sftp.renamed', { name: newName }))
+    refreshRemote()
+  } catch (e: any) {
+    message.error(t('sftp.renameFailed', { error: e instanceof Error ? e.message : String(e) }))
+  }
+}
+
+function onRemoteRenameBlur() {
+  if (renamingRemote.value && !renameCancelled) commitRemoteRename()
+}
+
+function cancelRemoteRename() {
+  renameCancelled = true
+  renamingRemote.value = null
+}
+
+async function commitRemoteMkdir() {
+  if (!creatingRemoteFolder.value) return
+  creatingRemoteFolder.value = false
+  const name = renameValue.value.trim()
+  const wasCancelled = renameCancelled
+  renameCancelled = false
+  if (wasCancelled || !name || name.includes('/')) return
+  const p = sftpStore.getPanel(props.connectionID)
+  const dirPath = p.currentPath === '/' ? `/${name}` : `${p.currentPath}/${name}`
+  try {
+    const existing = await SFTPStat(props.connectionID, dirPath).catch(() => null)
+    if (existing) {
+      message.error(t('sftp.nameExists', { name }))
+      return
+    }
+    await SFTPMkdir(props.connectionID, dirPath)
+    message.success(t('sftp.folderCreated', { name }))
+    refreshRemote()
+  } catch (e: any) {
+    message.error(t('sftp.newFolderFailed', { error: e instanceof Error ? e.message : String(e) }))
+  }
+}
+
+function onRemoteMkdirBlur() {
+  if (creatingRemoteFolder.value && !renameCancelled) commitRemoteMkdir()
+}
+
+function cancelRemoteMkdir() {
+  renameCancelled = true
+  creatingRemoteFolder.value = false
 }
 
 // ===========================
@@ -270,6 +477,12 @@ const localEditPath = ref('')
 const localSelected = ref(new Set<string>())
 const localSortKey = ref<'name' | 'size' | 'time'>('name')
 const localSortAsc = ref(true)
+const localHist = usePathHistory('')
+const localShowFullCrumbs = ref(false)
+const renamingLocal = ref<string | null>(null)
+const creatingLocalFolder = ref(false)
+let localRenameCancelled = false
+let localPathEditEl: HTMLInputElement | null = null
 
 interface LocalEntry {
   name: string
@@ -291,6 +504,29 @@ const localFiles = computed(() => {
     else cmp = a.mod_time - b.mod_time
     return asc ? cmp : -cmp
   })
+})
+
+const localPathParts = computed(() => {
+  const parts = localCurrentPath.value.split('/').filter(Boolean)
+  return parts.map((name, i) => ({
+    name,
+    path: '/' + parts.slice(0, i + 1).join('/'),
+  }))
+})
+
+const localCrumbs = computed(() => {
+  const parts = localPathParts.value
+  if (localShowFullCrumbs.value || parts.length <= 5) return parts
+  return [...parts.slice(0, 1), ...parts.slice(-3)]
+})
+const localCollapsedCount = computed(() => {
+  if (localShowFullCrumbs.value || localPathParts.value.length <= 5) return 0
+  return localPathParts.value.length - 4
+})
+const localParentPath = computed(() => {
+  const parts = localPathParts.value
+  if (parts.length === 0) return null
+  return parts.length === 1 ? '/' : parts[parts.length - 2].path
 })
 
 function toggleLocalSort(key: 'name' | 'size' | 'time') {
@@ -333,29 +569,43 @@ async function loadLocalDir(dirPath: string): Promise<LocalEntry[]> {
   }
 }
 
-async function navigateLocalTo(dirPath: string) {
+async function navigateLocalTo(dirPath: string, opts: { pushHistory?: boolean } = {}) {
+  const { pushHistory = true } = opts
   localLoadingDir.value = true
   localSelected.value = new Set()
   try {
     localAllFiles.value = await loadLocalDir(dirPath)
     localCurrentPath.value = dirPath
-    remoteDir.value = dirPath
+    localTargetDir.value = dirPath
+    if (pushHistory) localHist.push(dirPath)
+    localShowFullCrumbs.value = false
   } finally {
     localLoadingDir.value = false
   }
 }
 
-const localPathParts = computed(() => {
-  const parts = localCurrentPath.value.split('/').filter(Boolean)
-  return parts.map((name, i) => ({
-    name,
-    path: '/' + parts.slice(0, i + 1).join('/'),
-  }))
-})
+function localNavBack() {
+  const target = localHist.back()
+  if (target) navigateLocalTo(target, { pushHistory: false })
+}
+
+function localNavForward() {
+  const target = localHist.forward()
+  if (target) navigateLocalTo(target, { pushHistory: false })
+}
+
+function localNavUp() {
+  if (localParentPath.value) navigateLocalTo(localParentPath.value)
+}
+
+function setLocalPathEditEl(el: any) {
+  localPathEditEl = el
+}
 
 function startLocalEdit() {
   localEditPath.value = localCurrentPath.value
   localEditing.value = true
+  nextTick(() => localPathEditEl?.focus())
 }
 
 function commitLocalEdit() {
@@ -396,13 +646,45 @@ function handleLocalRowClick(entry: LocalEntry, e: MouseEvent) {
   toggleLocalSelect(entry, e)
 }
 
+// 0054 shift 范围选（远端侧同款语义）
+let localAnchorIndex = -1
+
 function toggleLocalSelect(entry: LocalEntry, e: MouseEvent) {
+  const list = localFiles.value
+  const idx = list.findIndex(f => f.name === entry.name)
+  if (e.shiftKey && localAnchorIndex >= 0 && idx >= 0) {
+    const [a, b] = idx < localAnchorIndex ? [idx, localAnchorIndex] : [localAnchorIndex, idx]
+    const next = new Set<string>()
+    for (let i = a; i <= b; i++) next.add(list[i].path)
+    localSelected.value = next
+    return
+  }
+  if (idx >= 0) localAnchorIndex = idx
   if (e.ctrlKey || e.metaKey) {
-    if (localSelected.value.has(entry.path)) localSelected.value.delete(entry.path)
-    else localSelected.value.add(entry.path)
+    const next = new Set(localSelected.value)
+    if (next.has(entry.path)) next.delete(entry.path)
+    else next.add(entry.path)
+    localSelected.value = next
   } else {
     localSelected.value = new Set([entry.path])
   }
+}
+
+function selectAllLocal() {
+  localSelected.value = new Set(localFiles.value.map(f => f.path))
+}
+
+function onLocalListKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    selectAllLocal()
+  } else if (e.key === 'Escape') {
+    localSelected.value = new Set()
+  }
+}
+
+function onLocalListClick(e: MouseEvent) {
+  if (e.target === e.currentTarget) localSelected.value = new Set()
 }
 
 function handleLocalUploadClick() {
@@ -459,9 +741,248 @@ async function handleLocalRowDblClick(entry: LocalEntry) {
   }
 }
 
-function refreshLocal() {
+async function refreshLocal() {
   localDirCache.value = {}
+  localAnchorIndex = -1
   navigateLocalTo(localCurrentPath.value)
+}
+
+// ---------- 0052 行内重命名 / 新建目录（本地） ----------
+function startLocalRename(entry: LocalEntry) {
+  startRenameEdit(entry.name)
+  renamingLocal.value = entry.path
+  focusRenameInput(basenameSelectLen(entry.name))
+}
+
+function startLocalMkdir() {
+  startRenameEdit(t('sftp.newFolder'))
+  creatingLocalFolder.value = true
+  focusRenameInput()
+}
+
+async function commitLocalRename() {
+  if (!renamingLocal.value) return
+  const oldPath = renamingLocal.value
+  const oldName = oldPath.split('/').pop() || ''
+  const newName = renameValue.value.trim()
+  const wasCancelled = localRenameCancelled
+  renamingLocal.value = null
+  localRenameCancelled = false
+  if (wasCancelled || !newName || newName.includes('/') || newName === oldName) return
+  const parent = localCurrentPath.value
+  const newPath = parent === '/' ? `/${newName}` : `${parent}/${newName}`
+  try {
+    await RenameLocalFile(oldPath, newPath)
+    message.success(t('sftp.renamed', { name: newName }))
+    refreshLocal()
+  } catch (e: any) {
+    message.error(t('sftp.renameFailed', { error: e instanceof Error ? e.message : String(e) }))
+  }
+}
+
+function onLocalRenameBlur() {
+  if (renamingLocal.value && !localRenameCancelled) commitLocalRename()
+}
+
+function cancelLocalRename() {
+  localRenameCancelled = true
+  renamingLocal.value = null
+}
+
+async function commitLocalMkdir() {
+  if (!creatingLocalFolder.value) return
+  creatingLocalFolder.value = false
+  const name = renameValue.value.trim()
+  const wasCancelled = localRenameCancelled
+  localRenameCancelled = false
+  if (wasCancelled || !name || name.includes('/')) return
+  const parent = localCurrentPath.value
+  const dirPath = parent === '/' ? `/${name}` : `${parent}/${name}`
+  try {
+    await CreateLocalDir(dirPath)
+    message.success(t('sftp.folderCreated', { name }))
+    refreshLocal()
+  } catch (e: any) {
+    message.error(t('sftp.newFolderFailed', { error: e instanceof Error ? e.message : String(e) }))
+  }
+}
+
+function onLocalMkdirBlur() {
+  if (creatingLocalFolder.value && !localRenameCancelled) commitLocalMkdir()
+}
+
+function cancelLocalMkdir() {
+  localRenameCancelled = true
+  creatingLocalFolder.value = false
+}
+
+// ===========================
+// 0053 右键菜单（远端 + 本地共用一个 NDropdown）
+// ===========================
+const { show: ctxShow, x: ctxX, y: ctxY, options: ctxOptions, open: openCtx, close: closeCtx } = useContextMenu()
+let ctxRemoteFile: SFTPFile | null = null
+let ctxLocalEntry: LocalEntry | null = null
+
+function onRemoteRowContext(file: SFTPFile, e: MouseEvent) {
+  const fp = remoteFilePath(file.name)
+  if (!selectedRemote.value.has(fp)) {
+    selectedRemote.value = new Set([fp])
+    const idx = sortedRemoteFiles.value.findIndex(f => f.name === file.name)
+    if (idx >= 0) remoteAnchorIndex = idx
+  }
+  ctxRemoteFile = file
+  const multi = selectedRemote.value.size > 1
+  const opts: DropdownOption[] = [file.is_dir
+    ? { label: t('sftp.ctxOpen'), key: 'remote:open' }
+    : { label: t('sftp.ctxOpenInEditor'), key: 'remote:open-editor' }]
+  opts.push({ label: t('sftp.download'), key: 'remote:download' })
+  if (!multi) opts.push({ label: t('sftp.rename'), key: 'remote:rename' })
+  opts.push(
+    { label: t('sftp.delete'), key: 'remote:delete' },
+    { label: t('sftp.ctxCopyPath'), key: 'remote:copypath' },
+    { type: 'separator', key: 'r-sep1' },
+    { label: t('sftp.ctxSelectAll'), key: 'remote:selectall' },
+    { label: t('sftp.ctxRefresh'), key: 'remote:refresh' },
+  )
+  openCtx(e, opts)
+}
+
+function onRemoteEmptyContext(e: MouseEvent) {
+  ctxRemoteFile = null
+  openCtx(e, [
+    { label: t('sftp.newFolder'), key: 'remote:mkdir' },
+    { label: t('sftp.ctxSelectAll'), key: 'remote:selectall' },
+    { label: t('sftp.ctxRefresh'), key: 'remote:refresh' },
+  ])
+}
+
+function onLocalRowContext(entry: LocalEntry, e: MouseEvent) {
+  if (!localSelected.value.has(entry.path)) {
+    localSelected.value = new Set([entry.path])
+    const idx = localFiles.value.findIndex(f => f.name === entry.name)
+    if (idx >= 0) localAnchorIndex = idx
+  }
+  ctxLocalEntry = entry
+  const multi = localSelected.value.size > 1
+  const opts: DropdownOption[] = [entry.is_dir
+    ? { label: t('sftp.ctxOpen'), key: 'local:open' }
+    : { label: t('sftp.ctxOpenInEditor'), key: 'local:open-editor' }]
+  opts.push({ label: t('sftp.upload'), key: 'local:upload' })
+  if (!multi) opts.push({ label: t('sftp.rename'), key: 'local:rename' })
+  opts.push(
+    { label: t('sftp.delete'), key: 'local:delete' },
+    { label: t('sftp.ctxCopyPath'), key: 'local:copypath' },
+    { label: t('sftp.openInFileManager'), key: 'local:openinfm' },
+    { type: 'separator', key: 'l-sep1' },
+    { label: t('sftp.ctxSelectAll'), key: 'local:selectall' },
+    { label: t('sftp.ctxRefresh'), key: 'local:refresh' },
+  )
+  openCtx(e, opts)
+}
+
+function onLocalEmptyContext(e: MouseEvent) {
+  ctxLocalEntry = null
+  openCtx(e, [
+    { label: t('sftp.newFolder'), key: 'local:mkdir' },
+    { label: t('sftp.ctxSelectAll'), key: 'local:selectall' },
+    { label: t('sftp.ctxRefresh'), key: 'local:refresh' },
+  ])
+}
+
+async function onCtxSelect(key: string) {
+  closeCtx()
+  const [side, action] = key.split(':')
+  if (side === 'remote') {
+    switch (action) {
+      case 'open': if (ctxRemoteFile) navigateToRemoteDir(ctxRemoteFile); break
+      case 'open-editor': if (ctxRemoteFile) handleRemoteRowDblClick(ctxRemoteFile); break
+      case 'download': handleDownload(); break
+      case 'rename': if (ctxRemoteFile) startRemoteRename(ctxRemoteFile); break
+      case 'delete': handleDeleteRemote(); break
+      case 'mkdir': startRemoteMkdir(); break
+      case 'copypath': {
+        const paths = selectedRemote.value.size > 1 && ctxRemoteFile
+          ? Array.from(selectedRemote.value).join('\n')
+          : ctxRemoteFile ? remoteFilePath(ctxRemoteFile.name) : ''
+        if (paths && await writeClipboard(paths)) message.success(t('sftp.pathCopied'))
+        break
+      }
+      case 'selectall': selectAllRemote(); break
+      case 'refresh': refreshRemote(); break
+    }
+  } else if (side === 'local') {
+    switch (action) {
+      case 'open': if (ctxLocalEntry) navigateLocalTo(ctxLocalEntry.path); break
+      case 'open-editor': if (ctxLocalEntry) handleLocalRowDblClick(ctxLocalEntry); break
+      case 'upload': handleLocalUploadClick(); break
+      case 'rename': if (ctxLocalEntry) startLocalRename(ctxLocalEntry); break
+      case 'delete': handleDeleteLocal(); break
+      case 'mkdir': startLocalMkdir(); break
+      case 'copypath': {
+        const paths = localSelected.value.size > 1 && ctxLocalEntry
+          ? Array.from(localSelected.value).join('\n')
+          : ctxLocalEntry?.path || ''
+        if (paths && await writeClipboard(paths)) message.success(t('sftp.pathCopied'))
+        break
+      }
+      case 'openinfm': handleOpenInFileManager(); break
+      case 'selectall': selectAllLocal(); break
+      case 'refresh': refreshLocal(); break
+    }
+  }
+}
+
+// ===========================
+// 0056 终端 cwd 自动跟随（OSC7/提示符 → terminal:cwd → SFTP 远端侧）
+// ===========================
+const activeSessionCwd = computed<SessionCwd | undefined>(() => {
+  const tabs = terminalStore.tabs
+  const active = tabs.find(t =>
+    t.connectionID === props.connectionID &&
+    t.type !== 'editor' &&
+    t.id === terminalStore.activeTabID)
+  if (active) return terminalStore.sessionCwd(active.id)
+  // 活动标签不是该连接的终端（编辑器/别的连接）：退而取该连接最近上报 cwd 的会话
+  let best: SessionCwd | undefined
+  for (const tb of tabs) {
+    if (tb.connectionID !== props.connectionID || tb.type === 'editor') continue
+    const c = terminalStore.sessionCwd(tb.id)
+    if (c && (!best || c.at > best.at)) best = c
+  }
+  return best
+})
+
+let followTimer: number | null = null
+
+function followCwd(cwd: SessionCwd | undefined) {
+  if (!cwd) return
+  if (!settingsStore.sftpFollowTerminal) return
+  if (layoutStore.bottomTool !== 'sftp') return // 面板不可见不跳，打开时会补一次
+  const fromPath = sftpStore.getPanel(props.connectionID).currentPath
+  if (cwd.path === fromPath) return
+  if (followTimer) clearTimeout(followTimer)
+  // prompt 候选做 400ms 合并 + SFTPStat 存在性校验；osc7 权威，仅校验存在
+  const delay = cwd.source === 'osc7' ? 0 : 400
+  followTimer = window.setTimeout(async () => {
+    followTimer = null
+    try {
+      const info = await SFTPStat(props.connectionID, cwd.path)
+      if (!info?.is_dir) return
+      // 等待期间用户手动导航过则不跟（以目录是否仍等于调度时的值为准）
+      if (sftpStore.getPanel(props.connectionID).currentPath !== fromPath) return
+      navigateRemoteTo(cwd.path)
+    } catch { /* 候选路径不存在 → 丢弃 */ }
+  }, delay)
+}
+
+watch(activeSessionCwd, (cwd) => followCwd(cwd))
+watch(() => layoutStore.bottomTool, (tool) => {
+  if (tool === 'sftp') followCwd(activeSessionCwd.value)
+}, { immediate: true })
+
+function toggleFollowTerminal() {
+  settingsStore.setSftpFollowTerminal(!settingsStore.sftpFollowTerminal)
+  if (settingsStore.sftpFollowTerminal) followCwd(activeSessionCwd.value)
 }
 
 // ===========================
@@ -471,7 +992,7 @@ function handleDownload() {
   if (selectedRemote.value.size === 0) return
   for (const remotePath of selectedRemote.value) {
     const fileName = remotePath.split('/').pop() || remotePath
-    const localPath = remoteDir.value ? `${remoteDir.value}/${fileName}` : fileName
+    const localPath = localTargetDir.value ? `${localTargetDir.value}/${fileName}` : fileName
     SFTPDownload(props.connectionID, remotePath, localPath).catch(console.error)
   }
 }
@@ -488,7 +1009,7 @@ function handleUploadDrop(localPaths: string[]) {
 function handleLocalDrop(paths: string[]) {
   for (const remotePath of paths) {
     const fileName = remotePath.split('/').pop() || remotePath
-    const localPath = remoteDir.value ? `${remoteDir.value}/${fileName}` : fileName
+    const localPath = localTargetDir.value ? `${localTargetDir.value}/${fileName}` : fileName
     SFTPDownload(props.connectionID, remotePath, localPath).catch(console.error)
   }
 }
@@ -598,6 +1119,7 @@ onUnmounted(() => {
   Events.Off('sftp:download:error')
   Events.Off('sftp:upload:error')
   Events.Off('native:file-drop')
+  if (followTimer) clearTimeout(followTimer)
   cleanupRemoteDrag()
   cleanupLocalDrag()
   unregisterRemoteDrop()
@@ -614,21 +1136,29 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
       <div class="flex flex-col min-w-0 thin-border-r" :style="{ flex: 6 }">
         <div class="flex items-center px-2 py-1 gap-1 shrink-0 toolbar-wrapper">
           <template v-if="!editingRemotePath">
+            <NButton size="tiny" quaternary :disabled="!remoteHist.canBack.value" :title="t('sftp.navBack')" @click="remoteNavBack"><IconChevronLeft :width="14" :height="14" /></NButton>
+            <NButton size="tiny" quaternary :disabled="!remoteHist.canForward.value" :title="t('sftp.navForward')" @click="remoteNavForward"><IconChevronRight :width="14" :height="14" /></NButton>
+            <NButton size="tiny" quaternary :disabled="!remoteParentPath" :title="t('sftp.navUp')" @click="remoteNavUp"><IconArrowUp :width="14" :height="14" /></NButton>
             <span class="flex-1 overflow-hidden whitespace-nowrap text-[var(--font-size-sm)] select-none cursor-default" @dblclick="startRemoteEdit">
-              <span class="text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)] hover:underline" @click="navigateRemoteTo('/')">/</span>
-              <template v-for="p in remotePathParts" :key="p.path">
-                <span class="text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)] hover:underline" @click="navigateRemoteTo(p.path)">{{ p.name }}</span>
+              <span class="crumb" @click="navigateRemoteTo('/')">/</span>
+              <template v-for="p in remoteCrumbs" :key="p.path">
+                <span class="crumb" @click="navigateRemoteTo(p.path)">{{ p.name }}</span>
                 <span class="text-[var(--text-secondary)]">/</span>
               </template>
+              <span v-if="remoteCollapsedCount > 0" class="crumb" @click.stop="remoteShowFullCrumbs = true">…</span>
             </span>
+            <NButton size="tiny" quaternary :title="t('sftp.editPath')" @click="startRemoteEdit"><IconPencil :width="13" :height="13" /></NButton>
           </template>
-          <input v-else v-model="editRemotePath" class="flex-1 bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[3px] text-[var(--text-primary)] text-[var(--font-size-sm)] font-mono px-[6px] py-[2px] outline-none"
+          <input v-else :ref="setRemotePathEditEl" v-model="editRemotePath" class="flex-1 bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[3px] text-[var(--text-primary)] text-[var(--font-size-sm)] font-mono px-[6px] py-[2px] outline-none"
             @keyup.enter="commitRemoteEdit" @keyup.escape="editingRemotePath = false" @blur="commitRemoteEdit" />
-          <NButton size="tiny" quaternary @click="refreshRemote" title="Refresh"><IconRefreshCw :width="14" :height="14" /></NButton>
-          <NButton size="tiny" quaternary :type="selectedRemote.size > 0 ? 'primary' : 'default'" @click="handleDownload" title="Download selected">
+          <span v-if="selectedRemote.size > 0" class="select-count" @click="selectedRemote = new Set()">{{ t('sftp.selectedCount', { n: selectedRemote.size }) }}</span>
+          <NButton size="tiny" quaternary :type="settingsStore.sftpFollowTerminal ? 'primary' : 'default'" :title="t('sftp.followTerminal')" @click="toggleFollowTerminal"><IconLocateFixed :width="14" :height="14" /></NButton>
+          <NButton size="tiny" quaternary @click="refreshRemote" :title="t('sftp.ctxRefresh')"><IconRefreshCw :width="14" :height="14" /></NButton>
+          <NButton size="tiny" quaternary @click="startRemoteMkdir" :title="t('sftp.newFolder')"><IconFolderPlus :width="14" :height="14" /></NButton>
+          <NButton size="tiny" quaternary :type="selectedRemote.size > 0 ? 'primary' : 'default'" @click="handleDownload" :title="t('sftp.download')">
             <IconDownload :width="14" :height="14" />
           </NButton>
-          <NButton size="tiny" quaternary :type="selectedRemote.size > 0 ? 'primary' : 'default'" @click="handleDeleteRemote" title="Delete selected">
+          <NButton size="tiny" quaternary :type="selectedRemote.size > 0 ? 'primary' : 'default'" @click="handleDeleteRemote" :title="t('sftp.delete')">
             <IconTrash2 :width="14" :height="14" />
           </NButton>
           <div v-if="sftpStore.getPanel(props.connectionID).loading || loadingRemoteFile" class="loading-bar"></div>
@@ -646,7 +1176,9 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
           <DraggableDivider direction="vertical" :model-value="treeWidth" :min="120" :max="500"
             @update:model-value="(v: number) => treeWidth = v" />
 
-          <div class="flex-1 min-w-0 h-full overflow-y-auto" ref="remoteDropRef" :id="'remote-drop-zone-' + props.connectionID" data-file-drop-target :class="{ 'drag-over': remoteIsDragOver }">
+          <div class="flex-1 min-w-0 h-full overflow-y-auto outline-none" ref="remoteDropRef" tabindex="0"
+            :id="'remote-drop-zone-' + props.connectionID" data-file-drop-target :class="{ 'drag-over': remoteIsDragOver }"
+            @keydown="onRemoteListKeydown" @click="onRemoteListClick" @contextmenu.prevent="onRemoteEmptyContext">
             <div v-if="sftpStore.getPanel(props.connectionID).error" class="h-full flex-center text-[var(--color-error)] px-4">{{ sftpStore.getPanel(props.connectionID).error }}</div>
             <table v-else-if="!sftpStore.getPanel(props.connectionID).loading" class="w-full border-collapse file-table">
               <thead>
@@ -657,14 +1189,28 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
                 </tr>
               </thead>
               <tbody>
+                <tr v-if="creatingRemoteFolder" class="file-row">
+                  <td colspan="3" class="py-[3px] px-2">
+                    <span class="dir-name">
+                      <IconFolder :width="14" :height="14" class="mr-1 inline-block align-[-2px]" />
+                      <input :ref="setRenameInputEl" v-model="renameValue" class="rename-input"
+                        @click.stop @dblclick.stop
+                        @keyup.enter="commitRemoteMkdir" @keyup.escape="cancelRemoteMkdir" @blur="onRemoteMkdirBlur" />
+                    </span>
+                  </td>
+                </tr>
                 <tr v-for="f in sortedRemoteFiles" :key="f.name"
                   class="file-row"
                   :class="{ 'dir-row': f.is_dir, selected: selectedRemote.has(remoteFilePath(f.name)) }"
                   @pointerdown="onRemoteRowPointerDown($event, f)"
                   @click="handleRemoteRowClick(f, $event)"
+                  @contextmenu.prevent.stop="onRemoteRowContext(f, $event)"
                 >
                   <td class="py-[3px] px-2 whitespace-nowrap overflow-hidden text-ellipsis max-w-[300px]">
-                    <span class="dir-name" @click.stop="handleRemoteNameClick(f, $event)">
+                    <input v-if="renamingRemote === remoteFilePath(f.name)" :ref="setRenameInputEl" v-model="renameValue" class="rename-input"
+                      @click.stop @dblclick.stop
+                      @keyup.enter="commitRemoteRename" @keyup.escape="cancelRemoteRename" @blur="onRemoteRenameBlur" />
+                    <span v-else class="dir-name" @click.stop="handleRemoteNameClick(f, $event)">
                       <component :is="f.is_dir ? IconFolder : IconFile" :width="14" :height="14" class="mr-1 inline-block align-[-2px]" />{{ f.name }}
                     </span>
                   </td>
@@ -672,7 +1218,7 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
                   <td class="py-[3px] px-2 whitespace-nowrap w-[100px]">{{ formatTime(f.mod_time) }}</td>
                 </tr>
                 <tr v-if="sftpStore.getPanel(props.connectionID).files.length === 0">
-                  <td colspan="3" class="text-center text-[var(--text-secondary)] p-4">Empty directory</td>
+                  <td colspan="3" class="text-center text-[var(--text-secondary)] p-4">{{ t('sftp.emptyDir') }}</td>
                 </tr>
               </tbody>
             </table>
@@ -684,47 +1230,70 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
       <div class="min-w-0 flex flex-col" :style="{ flex: 4 }">
         <div class="flex items-center px-2 py-1 gap-1 shrink-0 toolbar-wrapper">
           <template v-if="!localEditing">
+            <NButton size="tiny" quaternary :disabled="!localHist.canBack.value" :title="t('sftp.navBack')" @click="localNavBack"><IconChevronLeft :width="14" :height="14" /></NButton>
+            <NButton size="tiny" quaternary :disabled="!localHist.canForward.value" :title="t('sftp.navForward')" @click="localNavForward"><IconChevronRight :width="14" :height="14" /></NButton>
+            <NButton size="tiny" quaternary :disabled="!localParentPath" :title="t('sftp.navUp')" @click="localNavUp"><IconArrowUp :width="14" :height="14" /></NButton>
             <span class="flex-1 overflow-hidden whitespace-nowrap text-[var(--font-size-sm)] select-none cursor-default" @dblclick="startLocalEdit">
-              <span class="text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)] hover:underline" @click="navigateLocalTo('/')">/</span>
-              <template v-for="p in localPathParts" :key="p.path">
-                <span class="text-[var(--text-secondary)] cursor-pointer hover:text-[var(--text-primary)] hover:underline" @click="navigateLocalTo(p.path)">{{ p.name }}</span>
+              <span class="crumb" @click="navigateLocalTo('/')">/</span>
+              <template v-for="p in localCrumbs" :key="p.path">
+                <span class="crumb" @click="navigateLocalTo(p.path)">{{ p.name }}</span>
                 <span class="text-[var(--text-secondary)]">/</span>
               </template>
+              <span v-if="localCollapsedCount > 0" class="crumb" @click.stop="localShowFullCrumbs = true">…</span>
             </span>
+            <NButton size="tiny" quaternary :title="t('sftp.editPath')" @click="startLocalEdit"><IconPencil :width="13" :height="13" /></NButton>
           </template>
-          <input v-else v-model="localEditPath" class="flex-1 bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[3px] text-[var(--text-primary)] text-[var(--font-size-sm)] font-mono px-[6px] py-[2px] outline-none"
+          <input v-else :ref="setLocalPathEditEl" v-model="localEditPath" class="flex-1 bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[3px] text-[var(--text-primary)] text-[var(--font-size-sm)] font-mono px-[6px] py-[2px] outline-none"
             @keyup.enter="commitLocalEdit" @keyup.escape="localEditing = false" @blur="commitLocalEdit" />
-          <NButton size="tiny" quaternary @click="refreshLocal" title="Refresh"><IconRefreshCw :width="14" :height="14" /></NButton>
+          <span v-if="localSelected.size > 0" class="select-count" @click="localSelected = new Set()">{{ t('sftp.selectedCount', { n: localSelected.size }) }}</span>
+          <NButton size="tiny" quaternary @click="refreshLocal" :title="t('sftp.ctxRefresh')"><IconRefreshCw :width="14" :height="14" /></NButton>
           <NButton size="tiny" quaternary @click="handleOpenInFileManager" :title="t('sftp.openInFileManager')"><IconFolderOpen :width="14" :height="14" /></NButton>
           <NButton size="tiny" quaternary :type="showHidden ? 'primary' : 'default'" @click="showHidden = !showHidden">.*</NButton>
-          <NButton size="tiny" quaternary :type="localSelected.size > 0 ? 'primary' : 'default'" @click="handleLocalUploadClick" title="Upload selected">
+          <NButton size="tiny" quaternary @click="startLocalMkdir" :title="t('sftp.newFolder')"><IconFolderPlus :width="14" :height="14" /></NButton>
+          <NButton size="tiny" quaternary :type="localSelected.size > 0 ? 'primary' : 'default'" @click="handleLocalUploadClick" :title="t('sftp.upload')">
             <IconUpload :width="14" :height="14" />
           </NButton>
-          <NButton size="tiny" quaternary :type="localSelected.size > 0 ? 'primary' : 'default'" @click="handleDeleteLocal" title="Delete selected">
+          <NButton size="tiny" quaternary :type="localSelected.size > 0 ? 'primary' : 'default'" @click="handleDeleteLocal" :title="t('sftp.delete')">
             <IconTrash2 :width="14" :height="14" />
           </NButton>
           <div v-if="localLoading || localLoadingDir || localLoadingFile" class="loading-bar"></div>
         </div>
 
         <div class="flex-1 flex overflow-hidden min-h-0">
-          <div class="flex-1 overflow-y-auto" ref="localDropRef" :class="{ 'drag-over': localIsDragOver }">
+          <div class="flex-1 overflow-y-auto outline-none" ref="localDropRef" tabindex="0"
+            :class="{ 'drag-over': localIsDragOver }"
+            @keydown="onLocalListKeydown" @click="onLocalListClick" @contextmenu.prevent="onLocalEmptyContext">
             <table class="w-full border-collapse file-table">
             <thead>
               <tr>
-                <th class="text-left py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] max-w-[160px]" @click="toggleLocalSort('name')">Name <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'name'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
-                <th class="text-right py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] w-[60px]" @click="toggleLocalSort('size')">Size <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'size'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
-                <th class="text-left py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] w-[85px] text-[11px]" @click="toggleLocalSort('time')">Modified <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'time'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
+                <th class="text-left py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] max-w-[160px]" @click="toggleLocalSort('name')">{{ t('sftp.name') }} <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'name'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
+                <th class="text-right py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] w-[60px]" @click="toggleLocalSort('size')">{{ t('sftp.size') }} <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'size'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
+                <th class="text-left py-1 px-2 text-[var(--text-secondary)] font-medium text-[var(--font-size-sm)] select-none cursor-pointer hover:text-[var(--text-primary)] w-[85px] text-[11px]" @click="toggleLocalSort('time')">{{ t('sftp.modified') }} <span class="ml-[2px] text-[10px]" v-if="localSortKey === 'time'">{{ localSortAsc ? '↑' : '↓' }}</span></th>
               </tr>
             </thead>
             <tbody>
+              <tr v-if="creatingLocalFolder" class="file-row">
+                <td colspan="3" class="py-[3px] px-2">
+                  <span class="dir-name">
+                    <IconFolder :width="14" :height="14" class="mr-1 inline-block align-[-2px]" />
+                    <input :ref="setRenameInputEl" v-model="renameValue" class="rename-input"
+                      @click.stop @dblclick.stop
+                      @keyup.enter="commitLocalMkdir" @keyup.escape="cancelLocalMkdir" @blur="onLocalMkdirBlur" />
+                  </span>
+                </td>
+              </tr>
               <tr v-for="f in localFiles" :key="f.name"
                 class="file-row"
                 :class="{ 'dir-row': f.is_dir, selected: localSelected.has(f.path) }"
                 @pointerdown="onLocalRowPointerDown($event, f)"
                 @click="handleLocalRowClick(f, $event)"
+                @contextmenu.prevent.stop="onLocalRowContext(f, $event)"
               >
                 <td class="py-[3px] px-2 whitespace-nowrap overflow-hidden text-ellipsis max-w-[160px]">
-                  <span class="dir-name" @click.stop="handleLocalNameClick(f, $event)">
+                  <input v-if="renamingLocal === f.path" :ref="setRenameInputEl" v-model="renameValue" class="rename-input"
+                    @click.stop @dblclick.stop
+                    @keyup.enter="commitLocalRename" @keyup.escape="cancelLocalRename" @blur="onLocalRenameBlur" />
+                  <span v-else class="dir-name" @click.stop="handleLocalNameClick(f, $event)">
                     <component :is="f.is_dir ? IconFolder : IconFile" :width="14" :height="14" class="mr-1 inline-block align-[-2px]" />
                     {{ f.name }}
                   </span>
@@ -733,7 +1302,7 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
                 <td class="py-[3px] px-2 whitespace-nowrap w-[85px] text-[11px]">{{ formatTime(f.mod_time) }}</td>
               </tr>
               <tr v-if="localFiles.length === 0">
-                <td colspan="3" class="text-center text-[var(--text-secondary)] p-4">Empty directory</td>
+                <td colspan="3" class="text-center text-[var(--text-secondary)] p-4">{{ t('sftp.emptyDir') }}</td>
               </tr>
             </tbody>
           </table>
@@ -755,6 +1324,10 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
         </NButton>
       </div>
     </div>
+
+    <!-- 0053 右键菜单（远端/本地共用实例） -->
+    <NDropdown trigger="manual" :show="ctxShow" :x="ctxX" :y="ctxY" :options="ctxOptions"
+      placement="bottom-start" @select="onCtxSelect" @clickoutside="closeCtx" />
   </div>
 </template>
 
@@ -765,6 +1338,43 @@ watch(() => sftpStore.treeVersion, rebuildTree, { immediate: true })
   border-bottom: 1px solid var(--border-color);
 }
 .thin-border-r { border-right: 1px solid var(--border-color); }
+
+.crumb {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.crumb:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+/* 0052 行内改名 / 新建目录输入框 */
+.rename-input {
+  background: var(--bg-component);
+  border: 1px solid var(--border-input);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  padding: 0 4px;
+  outline: none;
+  width: 220px;
+  max-width: 100%;
+}
+
+/* 0054 选中数 chip */
+.select-count {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 16px;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--selection);
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
 
 /* File tree: allow horizontal scroll so deep/long names don't wrap */
 .sftp-tree :deep(.n-tree) {

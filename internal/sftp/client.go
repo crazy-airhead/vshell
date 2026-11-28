@@ -526,6 +526,41 @@ func (c *Client) removeDirRecursive(dir string) error {
 	return c.sftpClient.RemoveDirectory(dir)
 }
 
+// Rename renames a remote file or directory. Most servers refuse to overwrite
+// an existing target — the error is surfaced as-is, no silent overwrite
+// (that decision belongs to ISSUE-0023).
+func (c *Client) Rename(oldPath, newPath string) error {
+	if err := c.sftpClient.Rename(oldPath, newPath); err != nil {
+		return fmt.Errorf("rename %s: %w", oldPath, err)
+	}
+	return nil
+}
+
+// Mkdir creates a single remote directory (no recursion — the panel navigates
+// layer by layer, so the frontend only ever asks for one level).
+func (c *Client) Mkdir(path string) error {
+	if err := c.sftpClient.Mkdir(path); err != nil {
+		return fmt.Errorf("mkdir %s: %w", path, err)
+	}
+	return nil
+}
+
+// Stat returns the FileInfo of a remote path (existence / type probe, used by
+// the terminal-cwd follow to validate prompt-derived candidate paths).
+func (c *Client) Stat(path string) (*FileInfo, error) {
+	st, err := c.sftpClient.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return &FileInfo{
+		Name:    st.Name(),
+		Size:    st.Size(),
+		Mode:    uint32(st.Mode()),
+		ModTime: st.ModTime().Unix(),
+		IsDir:   st.IsDir(),
+	}, nil
+}
+
 type FileInfo struct {
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`

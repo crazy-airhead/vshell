@@ -18,6 +18,12 @@ function ensureListener() {
       if (term) term.write(d.data)
     }
   })
+  Events.On('terminal:cwd', (ev: any) => {
+    const d = ev?.data
+    if (d?.sessionID && d?.path && (d.source === 'osc7' || d.source === 'prompt')) {
+      useTerminalStore().setSessionCwd(d.sessionID, d.path, d.source)
+    }
+  })
   Events.On('terminal:closed', (ev: any) => {
     const d = ev?.data
     if (d?.sessionID) {

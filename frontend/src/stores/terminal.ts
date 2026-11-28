@@ -4,6 +4,13 @@ import { ref } from 'vue'
 export type TabType = 'terminal' | 'editor'
 export type EditorMode = 'ssh-config' | 'remote-sftp' | 'local-file'
 
+/** 会话 shell 工作目录（0056 终端目录跟随）。source: osc7=权威, prompt=启发式候选 */
+export interface SessionCwd {
+  path: string
+  source: 'osc7' | 'prompt'
+  at: number
+}
+
 export interface TerminalTab {
   id: string
   connectionID: string
@@ -21,6 +28,8 @@ export interface TerminalTab {
 export const useTerminalStore = defineStore('terminal', () => {
   const tabs = ref<TerminalTab[]>([])
   const activeTabID = ref<string | null>(null)
+  /** sessionID → 最近一次探测到的 shell cwd（0056，terminal:cwd 事件写入） */
+  const sessionCwds = ref(new Map<string, SessionCwd>())
 
   function addTab(tab: TerminalTab) {
     tabs.value.push(tab)
@@ -71,6 +80,7 @@ export const useTerminalStore = defineStore('terminal', () => {
     if (idx >= 0) {
       tabs.value.splice(idx, 1)
     }
+    sessionCwds.value.delete(id)
     if (activeTabID.value === id) {
       activeTabID.value = tabs.value.length > 0 ? tabs.value[0].id : null
     }
@@ -83,26 +93,41 @@ export const useTerminalStore = defineStore('terminal', () => {
     }
   }
 
+  function setSessionCwd(sessionID: string, path: string, source: 'osc7' | 'prompt') {
+    sessionCwds.value.set(sessionID, { path, source, at: Date.now() })
+  }
+
+  function sessionCwd(sessionID: string): SessionCwd | undefined {
+    return sessionCwds.value.get(sessionID)
+  }
+
   function closeOtherTabs(id: string) {
     const keep = tabs.value.find((t) => t.id === id)
+    const keepCwd = keep ? sessionCwds.value.get(id) : undefined
     tabs.value = keep ? [keep] : []
+    sessionCwds.value.clear()
+    if (keepCwd) sessionCwds.value.set(id, keepCwd)
     activeTabID.value = id
   }
 
   function closeAllTabs() {
     tabs.value = []
+    sessionCwds.value.clear()
     activeTabID.value = null
   }
 
   return {
     tabs,
     activeTabID,
+    sessionCwds,
     addTab,
     addEditorTab,
     updateTabContent,
     markTabDirty,
     removeTab,
     markTabDisconnected,
+    setSessionCwd,
+    sessionCwd,
     closeOtherTabs,
     closeAllTabs,
   }
