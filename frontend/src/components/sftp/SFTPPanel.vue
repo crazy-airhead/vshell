@@ -1017,8 +1017,16 @@ function followCwd(cwd: SessionCwd | undefined) {
   if (!settingsStore.sftpFollowTerminal) return
   if (layoutStore.bottomTool !== 'sftp') return // 面板不可见不跳，打开时会补一次
   const fromPath = sftpStore.getPanel(props.connectionID).currentPath
-  if (cwd.path === fromPath) return
   if (followTimer) clearTimeout(followTimer)
+  if (cwd.source === 'basename') {
+    // RHEL 风格提示符只有目录名：按常见 cd 落点依次探测
+    followTimer = window.setTimeout(() => {
+      followTimer = null
+      resolveBasenameCwd(cwd.path, fromPath)
+    }, 400)
+    return
+  }
+  if (cwd.path === fromPath) return
   // prompt 候选做 400ms 合并 + SFTPStat 存在性校验；osc7 权威，仅校验存在
   const delay = cwd.source === 'osc7' ? 0 : 400
   followTimer = window.setTimeout(async () => {
@@ -1033,6 +1041,34 @@ function followCwd(cwd: SessionCwd | undefined) {
       navigateRemoteTo(target)
     } catch { /* 候选路径不存在 → 丢弃 */ }
   }, delay)
+}
+
+/**
+ * RHEL 风格 `[user@host docker]#` 只显示目录名，无绝对路径。按典型 cd 落点
+ * 依次探测（都过 SFTPStat）：① 当前目录的子目录（cd app 相对跳，最常见）
+ * ② 顶层（cd /docker 绝对跳）③ 父级的兄弟（cd ../x）。首个存在的目录即跟随。
+ */
+async function resolveBasenameCwd(base: string, fromPath: string) {
+  const segs = fromPath.split('/').filter(Boolean)
+  if (segs[segs.length - 1] === base) return // 面板已在该目录
+  const parent = segs.length > 1 ? '/' + segs.slice(0, -1).join('/') : '/'
+  const candidates = [
+    fromPath === '/' ? '/' + base : fromPath + '/' + base,
+    '/' + base,
+    parent === '/' ? '/' + base : parent + '/' + base,
+  ]
+  const seen = new Set<string>()
+  for (const cand of candidates) {
+    if (seen.has(cand)) continue
+    seen.add(cand)
+    try {
+      const info = await SFTPStat(props.connectionID, cand)
+      if (!info?.is_dir) continue
+      if (sftpStore.getPanel(props.connectionID).currentPath !== fromPath) return
+      navigateRemoteTo(cand)
+      return
+    } catch { /* 候选不存在 → 试下一个 */ }
+  }
 }
 
 watch(activeSessionCwd, (cwd) => followCwd(cwd))

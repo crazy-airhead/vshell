@@ -4,10 +4,10 @@ import { ref } from 'vue'
 export type TabType = 'terminal' | 'editor'
 export type EditorMode = 'ssh-config' | 'remote-sftp' | 'local-file'
 
-/** 会话 shell 工作目录（0056 终端目录跟随）。source: osc7=权威, prompt=启发式候选 */
+/** 会话 shell 工作目录（0056 终端目录跟随）。source: osc7=权威, prompt=启发式候选, basename=RHEL 风格括号提示符仅目录名 */
 export interface SessionCwd {
   path: string
-  source: 'osc7' | 'prompt'
+  source: 'osc7' | 'prompt' | 'basename'
   at: number
 }
 
@@ -93,7 +93,7 @@ export const useTerminalStore = defineStore('terminal', () => {
     }
   }
 
-  function setSessionCwd(sessionID: string, path: string, source: 'osc7' | 'prompt') {
+  function setSessionCwd(sessionID: string, path: string, source: 'osc7' | 'prompt' | 'basename') {
     sessionCwds.value.set(sessionID, { path, source, at: Date.now() })
   }
 

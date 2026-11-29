@@ -20,7 +20,7 @@ function ensureListener() {
   })
   Events.On('terminal:cwd', (ev: any) => {
     const d = ev?.data
-    if (d?.sessionID && d?.path && (d.source === 'osc7' || d.source === 'prompt')) {
+    if (d?.sessionID && d?.path && (d.source === 'osc7' || d.source === 'prompt' || d.source === 'basename')) {
       useTerminalStore().setSessionCwd(d.sessionID, d.path, d.source)
     }
   })

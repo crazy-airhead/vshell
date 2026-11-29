@@ -135,6 +135,80 @@ func TestCwdTrackerPromptHeuristic(t *testing.T) {
 	}
 }
 
+func TestCwdTrackerBasenamePrompt(t *testing.T) {
+	cases := []struct {
+		name   string
+		chunks []string
+		want   string
+	}{
+		{
+			name:   "RHEL style basename prompt",
+			chunks: []string{"ls -la\r\n[root@web1 docker]# "},
+			want:   "docker",
+		},
+		{
+			name:   "bracketed basename without newline",
+			chunks: []string{"[root@localhost nginx]# "},
+			want:   "nginx",
+		},
+		{
+			name:   "zsh style percent prompt",
+			chunks: []string{"[u@h app]% "},
+			want:   "app",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			events := scanQuiet(t, "c1", tc.chunks...)
+			if len(events) != 1 || events[0][0] != tc.want || events[0][1] != "basename" {
+				t.Fatalf("got %v, want [%s basename]", events, tc.want)
+			}
+		})
+	}
+}
+
+func TestCwdTrackerBasenameNegative(t *testing.T) {
+	cases := []struct {
+		name   string
+		chunks []string
+	}{
+		{
+			// No @ inside brackets — not the [\u@\h \W] shape.
+			name:   "bracketed without user@host",
+			chunks: []string{"[build log]# "},
+		},
+		{
+			// Slash inside brackets: \w-style bracketed prompt — token scan
+			// catches the absolute path instead; regex must not re-emit.
+			name:   "bracketed absolute path handled by token scan",
+			chunks: []string{"[root@web1 /var/www]# "},
+		},
+		{
+			name:   "tilde bracketed handled by token scan",
+			chunks: []string{"[root@web1 ~]# "},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			events := scanQuiet(t, "c1", tc.chunks...)
+			for _, ev := range events {
+				if ev[1] == "basename" {
+					t.Fatalf("unexpected basename event %v", events)
+				}
+			}
+		})
+	}
+}
+
+func TestCwdTrackerCancelOnNewline(t *testing.T) {
+	// Typing echo produces mid-command fragments ("cd /do"); the Enter echo
+	// ends the line — the stale fragment must not survive as a candidate.
+	events := scanQuiet(t, "c1", "cd /do", "cker\r\n")
+	if len(events) != 0 {
+		t.Fatalf("got %v, want none (stale fragment cancelled)", events)
+	}
+}
+
 func TestCwdTrackerNegativeCases(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -3,6 +3,7 @@ package ssh
 import (
 	"bytes"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,13 @@ const maxCarry = 8 * 1024
 // prompt candidate is trusted. Below human typing cadence, well above the
 // 50ms flush window.
 const quietConfirmDelay = 250 * time.Millisecond
+
+// bracketPromptRe matches RHEL/CentOS-style prompts showing only the cwd's
+// basename: "[root@web1 docker]# " ([\u@\h \W]\$). These carry no "/" or "~",
+// so lastPathToken finds nothing; the basename is emitted as a low-confidence
+// candidate that the frontend resolves against the panel's current directory
+// (subdir → top-level → parent sibling) with SFTPStat validation.
+var bracketPromptRe = regexp.MustCompile(`^\[[^\[\]]*@[^\[\]]* +([^\[\]/~ ]+)\][#$%]$`)
 
 var altScreenSeqs = []struct {
 	seq string
@@ -204,6 +212,9 @@ func (t *cwdTracker) scanPrompt(chunk []byte) {
 	nl := bytes.LastIndexByte(chunk, '\n')
 	var line []byte
 	if nl >= 0 {
+		// The line under construction ended: a candidate held over from
+		// mid-echo fragments (user still typing "cd /do") is stale — drop it.
+		t.cancelPending()
 		line = chunk[nl+1:]
 	} else {
 		line = chunk
@@ -222,6 +233,10 @@ func (t *cwdTracker) scanPrompt(chunk []byte) {
 	}
 	path, end := lastPathToken(trimmed)
 	if path == "" {
+		// RHEL-style basename prompt — no absolute path to extract.
+		if m := bracketPromptRe.FindStringSubmatch(trimmed); m != nil {
+			t.emit(m[1], "basename")
+		}
 		return
 	}
 	// Prompts render the cwd right before the prompt symbol; a path ending
