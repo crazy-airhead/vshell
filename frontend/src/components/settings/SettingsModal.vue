@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   NModal, NTabs, NTabPane, NFormItem, NSlider, NSpace,
-  NButton, NSelect,
+  NButton, NSelect, NSwitch, NInputNumber, NPopconfirm, NAlert,
 } from 'naive-ui'
 import { useSettingsStore } from '../../stores/settings'
 import type { ShortcutMap } from '../../stores/settings'
+import { MCPGetConfig, MCPSetConfig, MCPRegenerateToken } from '../../../bindings/vshell/internal/app/appservice'
+import { writeClipboard } from '../../utils/clipboard'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', val: boolean): void }>()
@@ -18,6 +20,61 @@ const showModal = computed({
   get: () => props.show,
   set: (v: boolean) => emit('update:show', v),
 })
+
+// --- MCP service (ISSUE-0057) ---
+const mcp = reactive({ enabled: false, port: 3773, token: '', url: '', running: false })
+const mcpError = ref('')
+const mcpLoaded = ref(false)
+const urlCopied = ref(false)
+const tokenCopied = ref(false)
+
+async function loadMcp() {
+  try {
+    const cfg = await MCPGetConfig()
+    mcp.enabled = cfg.enabled
+    mcp.port = cfg.port
+    mcp.token = cfg.token
+    mcp.url = cfg.url
+    mcp.running = cfg.running
+    mcpError.value = ''
+    mcpLoaded.value = true
+  } catch (e) {
+    mcpError.value = String(e)
+  }
+}
+
+watch(() => props.show, (v) => { if (v) void loadMcp() })
+
+async function saveMcp() {
+  try {
+    await MCPSetConfig(mcp.enabled, mcp.port)
+    await loadMcp()
+  } catch (e) {
+    mcpError.value = String(e)
+    await loadMcp()
+  }
+}
+
+async function regenToken() {
+  try {
+    await MCPRegenerateToken()
+    await loadMcp()
+  } catch (e) {
+    mcpError.value = String(e)
+  }
+}
+
+async function copyText(text: string, flag: 'url' | 'token') {
+  if (await writeClipboard(text)) {
+    if (flag === 'url') {
+      urlCopied.value = true
+      setTimeout(() => { urlCopied.value = false }, 1500)
+    } else {
+      tokenCopied.value = true
+      setTimeout(() => { tokenCopied.value = false }, 1500)
+    }
+  }
+}
 
 const uiFonts = [
   { label: 'System', value: 'system-ui' },
@@ -153,6 +210,65 @@ function findFontValue(options: { value: string }[], current: string): string {
             </button>
           </div>
           <NButton size="tiny" @click="settings.resetShortcuts">{{ t('settings.resetShortcuts') }}</NButton>
+        </NSpace>
+      </NTabPane>
+
+      <!-- AI Access (MCP) Tab -->
+      <NTabPane :name="t('settings.mcp')">
+        <NSpace vertical :size="14" style="padding: 8px 0">
+          <NFormItem :label="t('settings.mcpEnable')" label-placement="left" :show-feedback="false">
+            <NSwitch :value="mcp.enabled" :disabled="!mcpLoaded" @update:value="(v: boolean) => { mcp.enabled = v; void saveMcp() }" />
+            <span class="ml-3 flex items-center gap-1.5 text-[var(--font-size-sm)] text-[var(--text-secondary)]">
+              <span
+                class="inline-block w-2 h-2 rounded-full"
+                :style="{ backgroundColor: mcp.running ? 'var(--color-success, #18a058)' : 'var(--border-color)' }"
+              />
+              {{ mcp.running ? t('settings.mcpRunning') : t('settings.mcpStopped') }}
+            </span>
+          </NFormItem>
+
+          <div class="text-[var(--font-size-sm)] text-[var(--text-secondary)] leading-relaxed">{{ t('settings.mcpEnableDesc') }}</div>
+
+          <NFormItem :label="t('settings.mcpPort')" label-placement="left" :show-feedback="false">
+            <NInputNumber
+              :value="mcp.port"
+              :min="1024"
+              :max="65535"
+              :show-button="false"
+              :disabled="!mcp.enabled"
+              style="width: 120px"
+              @update:value="(v: number | null) => { mcp.port = v ?? mcp.port }"
+              @blur="void saveMcp()"
+            />
+          </NFormItem>
+
+          <NFormItem :label="t('settings.mcpEndpoint')" label-placement="left" :show-feedback="false">
+            <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate max-w-[220px]">{{ mcp.url }}</code>
+            <NButton size="tiny" class="ml-2" @click="copyText(mcp.url, 'url')">
+              {{ urlCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
+            </NButton>
+          </NFormItem>
+
+          <NFormItem :label="t('settings.mcpToken')" label-placement="left" :show-feedback="false">
+            <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate max-w-[220px]">{{ mcp.token ? mcp.token.slice(0, 6) + '…' : '—' }}</code>
+            <NButton size="tiny" class="ml-2" :disabled="!mcp.token" @click="copyText(mcp.token, 'token')">
+              {{ tokenCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
+            </NButton>
+            <NPopconfirm @positive-click="regenToken">
+              <template #trigger>
+                <NButton size="tiny" class="ml-1" :disabled="!mcpLoaded">{{ t('settings.mcpRegenerate') }}</NButton>
+              </template>
+              {{ t('settings.mcpSecurityNote') }}
+            </NPopconfirm>
+          </NFormItem>
+
+          <NAlert v-if="mcp.enabled" type="warning" :show-icon="true" :bordered="true">
+            {{ t('settings.mcpSecurityNote') }}
+            <br>
+            {{ t('settings.mcpToolNote') }}
+          </NAlert>
+
+          <div v-if="mcpError" class="text-[var(--font-size-sm)]" style="color: #d03050">{{ mcpError }}</div>
         </NSpace>
       </NTabPane>
     </NTabs>

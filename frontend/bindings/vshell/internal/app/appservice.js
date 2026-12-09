@@ -447,6 +447,35 @@ export function ListSSHKeys() {
 }
 
 /**
+ * MCPGetConfig returns the current MCP service configuration.
+ * @returns {$CancellablePromise<$models.MCPConfigView>}
+ */
+export function MCPGetConfig() {
+    return $Call.ByID(4214584507).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType27($result);
+    }));
+}
+
+/**
+ * MCPRegenerateToken rotates the bearer token (clients must be reconfigured).
+ * @returns {$CancellablePromise<string>}
+ */
+export function MCPRegenerateToken() {
+    return $Call.ByID(4072739630);
+}
+
+/**
+ * MCPSetConfig persists and applies the toggle + port. Port changes restart
+ * the listener; disabling stops it.
+ * @param {boolean} enabled
+ * @param {number} port
+ * @returns {$CancellablePromise<void>}
+ */
+export function MCPSetConfig(enabled, port) {
+    return $Call.ByID(454146359, enabled, port);
+}
+
+/**
  * MoveConnection updates just the group_id of a connection (for drag-and-drop reordering).
  * @param {string} connectionID
  * @param {string | null} groupID
@@ -478,7 +507,7 @@ export function ReadLocalFileContent(localPath) {
  */
 export function ReadSSHConfig() {
     return $Call.ByID(3639124279).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType28($result);
+        return $$createType29($result);
     }));
 }
 
@@ -574,7 +603,7 @@ export function SFTPMkdir(connectionID, path) {
  */
 export function SFTPReadDir(connectionID, path) {
     return $Call.ByID(3242100799, connectionID, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType30($result);
+        return $$createType31($result);
     }));
 }
 
@@ -607,7 +636,7 @@ export function SFTPRename(connectionID, oldPath, newPath) {
  */
 export function SFTPStat(connectionID, path) {
     return $Call.ByID(318462198, connectionID, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType31($result);
+        return $$createType32($result);
     }));
 }
 
@@ -825,8 +854,9 @@ const $$createType23 = models$0.RemoteCert.createFrom;
 const $$createType24 = $Create.Array($$createType23);
 const $$createType25 = $models.SSHKeyInfo.createFrom;
 const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = $models.SSHConfigEntry.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = sftp$0.FileInfo.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = $Create.Nullable($$createType29);
+const $$createType27 = $models.MCPConfigView.createFrom;
+const $$createType28 = $models.SSHConfigEntry.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = sftp$0.FileInfo.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = $Create.Nullable($$createType30);

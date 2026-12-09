@@ -68,3 +68,20 @@ func dbFilePath() (string, error) {
 func (db *DB) Crypto() *crypto.CryptoService {
 	return db.crypto
 }
+
+// GetSetting returns a value from the app_settings key-value store;
+// empty string when the key does not exist.
+func (db *DB) GetSetting(key string) (string, error) {
+	var value string
+	err := db.QueryRow("SELECT value FROM app_settings WHERE key = ?", key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return value, err
+}
+
+// SetSetting upserts a key in the app_settings store.
+func (db *DB) SetSetting(key, value string) error {
+	_, err := db.Exec("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
+	return err
+}

@@ -52,6 +52,10 @@ func (db *DB) migrate() error {
 			remote_port INTEGER,
 			auto_start INTEGER DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS app_settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS cert_tasks (
 			id TEXT PRIMARY KEY,
 			connection_id TEXT NOT NULL,

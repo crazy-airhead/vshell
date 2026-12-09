@@ -9,6 +9,7 @@ export {
 
 export {
     LocalFileInfo,
+    MCPConfigView,
     SSHConfigDirective,
     SSHConfigEntry,
     SSHConfigHostDetail,

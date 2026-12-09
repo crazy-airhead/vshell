@@ -70,6 +70,68 @@ export class LocalFileInfo {
 }
 
 /**
+ * MCPConfigView is the settings-UI view of the MCP service. The token is
+ * included so the user can paste it into their AI client configuration; the
+ * frontend is the same trust domain as the app (it can already call
+ * GetPassword), so this does not widen the AI-facing surface.
+ */
+export class MCPConfigView {
+    /**
+     * Creates a new MCPConfigView instance.
+     * @param {Partial<MCPConfigView>} [$$source = {}] - The source object to create the MCPConfigView.
+     */
+    constructor($$source = {}) {
+        if (!("enabled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["enabled"] = false;
+        }
+        if (!("port" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["port"] = 0;
+        }
+        if (!("token" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["token"] = "";
+        }
+        if (!("url" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["url"] = "";
+        }
+        if (!("running" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["running"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MCPConfigView instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {MCPConfigView}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MCPConfigView(/** @type {Partial<MCPConfigView>} */($$parsedSource));
+    }
+}
+
+/**
  * SSHConfigDirective represents a single key-value directive within an SSH config block.
  */
 export class SSHConfigDirective {

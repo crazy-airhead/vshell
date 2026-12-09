@@ -36,6 +36,7 @@ type AppService struct {
 	fwdManager  *portforward.Manager
 	certManager *cert.Manager
 	monitors    map[string]*vshellssh.Monitor
+	mcp         *mcpRuntime
 }
 
 func New() *AppService {
@@ -173,11 +174,16 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 		}
 	})
 
+	// MCP service (ISSUE-0057): load persisted settings, start the local
+	// listener when enabled. Bind failure is logged, never fatal.
+	a.mcpInit()
+
 	return nil
 }
 
 // ServiceShutdown is called by Wails when the application shuts down.
 func (a *AppService) ServiceShutdown() error {
+	a.mcpShutdown()
 	if a.db != nil {
 		a.db.Close()
 	}
