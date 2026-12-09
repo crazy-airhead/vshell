@@ -2,7 +2,7 @@
 import { ref, reactive, computed, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  NModal, NFormItem, NSlider, NSpace,
+  NModal, NForm, NFormItem, NSlider, NSpace,
   NButton, NSelect, NSwitch, NInputNumber, NPopconfirm,
 } from 'naive-ui'
 import IconPalette from '~icons/lucide/palette'
@@ -196,42 +196,46 @@ function findFontValue(options: { value: string }[], current: string): string {
       <!-- Fixed-height pane: pages taller than the pane scroll internally. -->
       <div class="settings-pane">
         <!-- Interface -->
-        <NSpace v-show="activeTab === 'interface'" vertical :size="16">
-          <NFormItem :label="t('settings.uiFontFamily')" label-placement="left" :show-feedback="false">
-            <NSelect
-              :value="findFontValue(uiFonts, settings.uiFontFamily)"
-              :options="uiFonts"
-              style="width: 260px"
-              @update:value="settings.setUIFontFamily"
-            />
-          </NFormItem>
+        <NForm v-show="activeTab === 'interface'" label-placement="left" :label-width="100">
+          <NSpace vertical :size="16">
+            <NFormItem :label="t('settings.uiFontFamily')" :show-feedback="false">
+              <NSelect
+                :value="findFontValue(uiFonts, settings.uiFontFamily)"
+                :options="uiFonts"
+                style="width: 260px"
+                @update:value="settings.setUIFontFamily"
+              />
+            </NFormItem>
 
-          <NFormItem :label="t('settings.uiFontSize')" label-placement="left" :show-feedback="false">
-            <NSlider v-model:value="settings.uiFontSize" :min="11" :max="18" :step="1" :marks="{ 11: '11', 13: '13', 16: '16', 18: '18' }" style="flex: 1" @update:value="settings.setUIFontSize" />
-            <span class="w-8 text-right" style="font-variant-numeric: tabular-nums">{{ settings.uiFontSize }}</span>
-          </NFormItem>
-        </NSpace>
+            <NFormItem :label="t('settings.uiFontSize')" :show-feedback="false">
+              <NSlider v-model:value="settings.uiFontSize" :min="11" :max="18" :step="1" :marks="{ 11: '11', 13: '13', 16: '16', 18: '18' }" style="flex: 1" @update:value="settings.setUIFontSize" />
+              <span class="w-8 text-right" style="font-variant-numeric: tabular-nums">{{ settings.uiFontSize }}</span>
+            </NFormItem>
+          </NSpace>
+        </NForm>
 
         <!-- Terminal -->
-        <NSpace v-show="activeTab === 'terminal'" vertical :size="16">
-          <NFormItem :label="t('settings.terminalFontFamily')" label-placement="left" :show-feedback="false">
-            <NSelect
-              :value="findFontValue(terminalFonts, settings.terminalFontFamily)"
-              :options="terminalFonts"
-              style="width: 260px"
-              @update:value="settings.setTerminalFontFamily"
-            />
-          </NFormItem>
+        <NForm v-show="activeTab === 'terminal'" label-placement="left" :label-width="100">
+          <NSpace vertical :size="16">
+            <NFormItem :label="t('settings.terminalFontFamily')" :show-feedback="false">
+              <NSelect
+                :value="findFontValue(terminalFonts, settings.terminalFontFamily)"
+                :options="terminalFonts"
+                style="width: 260px"
+                @update:value="settings.setTerminalFontFamily"
+              />
+            </NFormItem>
 
-          <NFormItem :label="t('settings.terminalFontSize')" label-placement="left" :show-feedback="false">
-            <NSlider v-model:value="settings.terminalFontSize" :min="10" :max="24" :step="1" :marks="{ 10: '10', 14: '14', 18: '18', 24: '24' }" style="flex: 1" @update:value="settings.setTerminalFontSize" />
-            <span class="w-8 text-right" style="font-variant-numeric: tabular-nums">{{ settings.terminalFontSize }}</span>
-          </NFormItem>
+            <NFormItem :label="t('settings.terminalFontSize')" :show-feedback="false">
+              <NSlider v-model:value="settings.terminalFontSize" :min="10" :max="24" :step="1" :marks="{ 10: '10', 14: '14', 18: '18', 24: '24' }" style="flex: 1" @update:value="settings.setTerminalFontSize" />
+              <span class="w-8 text-right" style="font-variant-numeric: tabular-nums">{{ settings.terminalFontSize }}</span>
+            </NFormItem>
 
-          <NFormItem :label="t('settings.colorScheme')" label-placement="left" :show-feedback="false">
-            <NSelect v-model:value="settings.terminalColorScheme" :options="colorSchemes" style="width: 260px" @update:value="settings.setTerminalColorScheme" />
-          </NFormItem>
-        </NSpace>
+            <NFormItem :label="t('settings.colorScheme')" :show-feedback="false">
+              <NSelect v-model:value="settings.terminalColorScheme" :options="colorSchemes" style="width: 260px" @update:value="settings.setTerminalColorScheme" />
+            </NFormItem>
+          </NSpace>
+        </NForm>
 
         <!-- Shortcuts -->
         <NSpace v-show="activeTab === 'shortcuts'" vertical :size="10" @keydown="onKeyCapture">
@@ -251,59 +255,61 @@ function findFontValue(options: { value: string }[], current: string): string {
 
         <!-- AI Access (MCP) -->
         <NSpace v-show="activeTab === 'mcp'" vertical :size="14">
-          <NFormItem :label="t('settings.mcpEnable')" label-placement="left" :show-feedback="false">
-            <NSwitch :value="mcp.enabled" :disabled="!mcpLoaded" @update:value="(v: boolean) => { mcp.enabled = v; void saveMcp() }" />
-            <span class="ml-3 flex items-center gap-1.5 text-[var(--font-size-sm)] text-[var(--text-secondary)]">
-              <span
-                class="inline-block w-2 h-2 rounded-full"
-                :style="{ backgroundColor: mcp.running ? 'var(--color-success)' : 'var(--border-color)' }"
-              />
-              {{ mcp.running ? t('settings.mcpRunning') : t('settings.mcpStopped') }}
-            </span>
-          </NFormItem>
+          <NForm label-placement="left" :label-width="100">
+            <NSpace vertical :size="14">
+              <NFormItem :label="t('settings.mcpEnable')" :show-feedback="false">
+                <NSwitch :value="mcp.enabled" :disabled="!mcpLoaded" @update:value="(v: boolean) => { mcp.enabled = v; void saveMcp() }" />
+                <span class="ml-3 flex items-center gap-1.5 text-[var(--font-size-sm)] text-[var(--text-secondary)]">
+                  <span
+                    class="inline-block w-2 h-2 rounded-full"
+                    :style="{ backgroundColor: mcp.running ? 'var(--color-success)' : 'var(--border-color)' }"
+                  />
+                  {{ mcp.running ? t('settings.mcpRunning') : t('settings.mcpStopped') }}
+                </span>
+              </NFormItem>
 
-          <NFormItem :label="t('settings.mcpPort')" label-placement="left" :show-feedback="false">
-            <NInputNumber
-              :value="mcp.port"
-              :min="1024"
-              :max="65535"
-              :show-button="false"
-              :disabled="!mcp.enabled"
-              style="width: 120px"
-              @update:value="(v: number | null) => { mcp.port = v ?? mcp.port }"
-              @blur="void saveMcp()"
-            />
-          </NFormItem>
+              <NFormItem :label="t('settings.mcpPort')" :show-feedback="false">
+                <NInputNumber
+                  :value="mcp.port"
+                  :min="1024"
+                  :max="65535"
+                  :show-button="false"
+                  :disabled="!mcp.enabled"
+                  style="width: 120px"
+                  @update:value="(v: number | null) => { mcp.port = v ?? mcp.port }"
+                  @blur="void saveMcp()"
+                />
+              </NFormItem>
 
-          <NFormItem :label="t('settings.mcpEndpoint')" label-placement="left" :show-feedback="false">
-            <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate max-w-[220px]">{{ mcp.url }}</code>
-            <NButton size="tiny" class="ml-2" @click="copyText(mcp.url, 'url')">
-              {{ urlCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
-            </NButton>
-          </NFormItem>
+              <NFormItem :label="t('settings.mcpEndpoint')" :show-feedback="false">
+                <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate w-[200px]">{{ mcp.url }}</code>
+                <NButton size="tiny" class="ml-2" @click="copyText(mcp.url, 'url')">
+                  {{ urlCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
+                </NButton>
+              </NFormItem>
 
-          <NFormItem :label="t('settings.mcpToken')" label-placement="left" :show-feedback="false">
-            <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate max-w-[220px]">{{ mcp.token ? mcp.token.slice(0, 6) + '…' : '—' }}</code>
-            <NButton size="tiny" class="ml-2" :disabled="!mcp.token" @click="copyText(mcp.token, 'token')">
-              {{ tokenCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
-            </NButton>
-            <NPopconfirm @positive-click="regenToken">
-              <template #trigger>
-                <NButton size="tiny" class="ml-1" :disabled="!mcpLoaded">{{ t('settings.mcpRegenerate') }}</NButton>
-              </template>
-              {{ t('settings.mcpSecurityNote') }}
-            </NPopconfirm>
-          </NFormItem>
+              <NFormItem :label="t('settings.mcpToken')" :show-feedback="false">
+                <code class="text-[var(--font-size-sm)] px-2 py-1 rounded-[4px] bg-[var(--bg-component)] border border-solid border-[var(--border-color)] truncate w-[200px]">{{ mcp.token ? mcp.token.slice(0, 6) + '…' : '—' }}</code>
+                <NButton size="tiny" class="ml-2" :disabled="!mcp.token" @click="copyText(mcp.token, 'token')">
+                  {{ tokenCopied ? t('settings.mcpCopied') : t('settings.mcpCopy') }}
+                </NButton>
+                <NPopconfirm @positive-click="regenToken">
+                  <template #trigger>
+                    <NButton size="tiny" class="ml-1" :disabled="!mcpLoaded">{{ t('settings.mcpRegenerate') }}</NButton>
+                  </template>
+                  {{ t('settings.mcpSecurityNote') }}
+                </NPopconfirm>
+              </NFormItem>
 
-          <div>
-            <div class="flex items-center justify-between mb-1.5">
-              <span class="text-[var(--font-size-sm)] text-[var(--text-secondary)]">{{ t('settings.mcpClientConfig') }}</span>
-              <NButton size="tiny" type="primary" :disabled="!mcp.token" @click="copyText(mcpClientConfig, 'config')">
-                {{ configCopied ? t('settings.mcpCopied') : t('settings.mcpCopyConfig') }}
-              </NButton>
-            </div>
-            <pre class="m-0 p-2.5 text-[var(--font-size-sm)] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[150px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
-          </div>
+              <NFormItem :label="t('settings.mcpClientConfig')" :show-feedback="false">
+                <NButton size="tiny" type="primary" :disabled="!mcp.token" @click="copyText(mcpClientConfig, 'config')">
+                  {{ configCopied ? t('settings.mcpCopied') : t('settings.mcpCopyConfig') }}
+                </NButton>
+              </NFormItem>
+            </NSpace>
+          </NForm>
+
+          <pre class="m-0 p-2.5 text-[var(--font-size-sm)] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[220px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
 
           <div v-if="mcpError" class="text-[var(--font-size-sm)] text-[var(--color-error)]">{{ mcpError }}</div>
         </NSpace>
