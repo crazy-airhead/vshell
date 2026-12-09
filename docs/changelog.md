@@ -6,6 +6,10 @@ vShell 的版本更新记录，新版本在顶部追加。版本号与应用仓�
 
 > macOS 包未做公证：首次打开若被拦截，右键 App →「打开」，或执行 `xattr -d com.apple.quarantine /Applications/vshell.app` 后再打开。
 
+## 未发布
+
+- **新功能**：内置 MCP 服务，AI 客户端（ZCode / Claude Code 等）可经它调用 vshell 能力而完全不接触密钥 —— 设置新增「AI 接入」页（默认关闭）：开启后在 `127.0.0.1:3773`（端口可改）启动 MCP 端点，Bearer 令牌鉴权（首启自动生成，可随时重新生成）。工具白名单五项 `list_connections / exec / sftp_list / sftp_read / sftp_write`，返回不含任何凭据字段；连接按名称或 id 寻址，凭据解析完全在 vshell 内部。协议实现为零依赖 MCP server（streamable HTTP + JSON-RPC），`internal/mcp` 包与凭据代码物理隔离（编译期不可达）；exec 为非交互执行（无法应答 sudo 密码提示，超时默认 30s 上限 600s），长任务建议远端后台化后轮询（ISSUE-0057）。
+
 ## v0.3.0 · 2026-12-02
 
 - **改进**：SFTP 面板支持文件 / 目录重命名与新建目录（远端 + 本地两侧）—— Finder 式行内改名（名称原位变输入框，Enter 确认 / Esc 取消 / 失焦提交），新建目录行内即时命名；重名目标先探测并报错，不做静默覆盖（ISSUE-0052）。
