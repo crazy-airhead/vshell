@@ -27,6 +27,7 @@ const mcpError = ref('')
 const mcpLoaded = ref(false)
 const urlCopied = ref(false)
 const tokenCopied = ref(false)
+const configCopied = ref(false)
 
 async function loadMcp() {
   try {
@@ -64,16 +65,23 @@ async function regenToken() {
   }
 }
 
-async function copyText(text: string, flag: 'url' | 'token') {
-  if (await writeClipboard(text)) {
-    if (flag === 'url') {
-      urlCopied.value = true
-      setTimeout(() => { urlCopied.value = false }, 1500)
-    } else {
-      tokenCopied.value = true
-      setTimeout(() => { tokenCopied.value = false }, 1500)
-    }
-  }
+// One-shot client config: URL + token pre-filled, paste straight into the
+// AI client's MCP settings (ZCode / Claude Code / Cursor share this shape).
+const mcpClientConfig = computed(() => JSON.stringify({
+  mcpServers: {
+    vshell: {
+      type: 'http',
+      url: mcp.url,
+      headers: { Authorization: `Bearer ${mcp.token}` },
+    },
+  },
+}, null, 2))
+
+async function copyText(text: string, flag: 'url' | 'token' | 'config') {
+  if (!(await writeClipboard(text))) return
+  const target = flag === 'url' ? urlCopied : flag === 'token' ? tokenCopied : configCopied
+  target.value = true
+  setTimeout(() => { target.value = false }, 1500)
 }
 
 const uiFonts = [
@@ -261,6 +269,16 @@ function findFontValue(options: { value: string }[], current: string): string {
               {{ t('settings.mcpSecurityNote') }}
             </NPopconfirm>
           </NFormItem>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[var(--font-size-sm)] text-[var(--text-secondary)]">{{ t('settings.mcpClientConfig') }}</span>
+              <NButton size="tiny" type="primary" :disabled="!mcp.token" @click="copyText(mcpClientConfig, 'config')">
+                {{ configCopied ? t('settings.mcpCopied') : t('settings.mcpCopyConfig') }}
+              </NButton>
+            </div>
+            <pre class="m-0 p-2.5 text-[11px] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[150px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
+          </div>
 
           <NAlert v-if="mcp.enabled" type="warning" :show-icon="true" :bordered="true">
             {{ t('settings.mcpSecurityNote') }}

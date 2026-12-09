@@ -462,6 +462,8 @@ export default {
     mcpPort: '端口',
     mcpEndpoint: '服务地址',
     mcpToken: '访问令牌',
+    mcpClientConfig: '客户端配置（URL 与令牌已填好，粘贴到 AI 客户端的 MCP 设置）',
+    mcpCopyConfig: '复制配置',
     mcpCopy: '复制',
     mcpCopied: '已复制',
     mcpRegenerate: '重新生成',

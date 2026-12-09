@@ -462,6 +462,8 @@ export default {
     mcpPort: 'Port',
     mcpEndpoint: 'Endpoint',
     mcpToken: 'Access token',
+    mcpClientConfig: 'Client config (URL & token pre-filled — paste into your AI client\'s MCP settings)',
+    mcpCopyConfig: 'Copy config',
     mcpCopy: 'Copy',
     mcpCopied: 'Copied',
     mcpRegenerate: 'Regenerate',
