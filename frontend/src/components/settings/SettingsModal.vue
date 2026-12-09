@@ -3,7 +3,7 @@ import { ref, reactive, computed, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   NModal, NFormItem, NSlider, NSpace,
-  NButton, NSelect, NSwitch, NInputNumber, NPopconfirm, NAlert,
+  NButton, NSelect, NSwitch, NInputNumber, NPopconfirm,
 } from 'naive-ui'
 import IconPalette from '~icons/lucide/palette'
 import IconSquareTerminal from '~icons/lucide/square-terminal'
@@ -262,8 +262,6 @@ function findFontValue(options: { value: string }[], current: string): string {
             </span>
           </NFormItem>
 
-          <div class="text-[var(--font-size-sm)] text-[var(--text-secondary)] leading-relaxed">{{ t('settings.mcpEnableDesc') }}</div>
-
           <NFormItem :label="t('settings.mcpPort')" label-placement="left" :show-feedback="false">
             <NInputNumber
               :value="mcp.port"
@@ -306,12 +304,6 @@ function findFontValue(options: { value: string }[], current: string): string {
             </div>
             <pre class="m-0 p-2.5 text-[var(--font-size-sm)] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[150px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
           </div>
-
-          <NAlert v-if="mcp.enabled" type="warning" :show-icon="true" :bordered="true">
-            {{ t('settings.mcpSecurityNote') }}
-            <br>
-            {{ t('settings.mcpToolNote') }}
-          </NAlert>
 
           <div v-if="mcpError" class="text-[var(--font-size-sm)] text-[var(--color-error)]">{{ mcpError }}</div>
         </NSpace>
