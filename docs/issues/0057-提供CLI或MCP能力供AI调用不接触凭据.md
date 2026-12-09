@@ -93,3 +93,11 @@
 - 校验：`go build ./...` / `go vet ./...` 0 错、`go test ./...` 4 包全过、`pnpm typecheck` 0 错、`pnpm build` 成功。
 - 验收：待实机——①设置开 MCP：状态灯「运行中」；②AI 客户端配 `http://127.0.0.1:3773/mcp` + Bearer 令牌连通，出现五工具；③list_connections 不含任何凭据字段；④对未在 GUI 开终端的连接 exec 成功；⑤关开关端点即不可达；⑥重新生成令牌后旧令牌 401。
 - 遗留：CLI headless 模式（排在 MCP 之后，复用同一工具层）；监听端口被占等启动失败仅日志可见（设置页 Running=false 但无原因），下一轮可把失败原因带进 MCPGetConfig。
+
+### 第 2 轮（2026-12-09，artifacts 930b28e）
+
+- 反馈 / 触发：实机反馈「token 应该也加在 endpoint 上一次性复制，不然 AI 怎么知道如何使用这个 token」（附设置页截图，MCP 服务开关后状态灯「运行中」——验收①顺带通过）。
+- 根因：端点与令牌分两行各自复制，用户拿到两个碎片还得自行知道客户端配置的拼装格式（`mcpServers` + headers.Authorization）才能接入 AI 客户端——把协议格式知识留给了人，属交互缺口。
+- 处理：`SettingsModal.vue` 新增「客户端配置」块——URL 与 Bearer 令牌预填的完整 JSON（`{"mcpServers":{"vshell":{"type":"http","url":…,"headers":{"Authorization":"Bearer …"}}}}`，ZCode / Claude Code / Cursor 同形），pre 块所见即所复制，primary「复制配置」一键拷贝直贴客户端；copyText 三态收敛为单实现；locales 中英各 +2 键。
+- 校验：`pnpm typecheck` 0 错、`pnpm build` 成功（改动仅前端）。
+- 验收：待实机——「复制配置」后粘贴到 ZCode / Claude Code 的 MCP 设置即可连通（配合第 1 轮验收②-⑥）。
