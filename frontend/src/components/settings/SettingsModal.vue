@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  NModal, NTabs, NTabPane, NFormItem, NSlider, NSpace,
+  NModal, NFormItem, NSlider, NSpace,
   NButton, NSelect, NSwitch, NInputNumber, NPopconfirm, NAlert,
 } from 'naive-ui'
+import IconPalette from '~icons/lucide/palette'
+import IconSquareTerminal from '~icons/lucide/square-terminal'
+import IconKeyboard from '~icons/lucide/keyboard'
+import IconBot from '~icons/lucide/bot'
 import { useSettingsStore } from '../../stores/settings'
 import type { ShortcutMap } from '../../stores/settings'
 import { MCPGetConfig, MCPSetConfig, MCPRegenerateToken } from '../../../bindings/vshell/internal/app/appservice'
@@ -20,6 +24,17 @@ const showModal = computed({
   get: () => props.show,
   set: (v: boolean) => emit('update:show', v),
 })
+
+// --- Category nav (ISSUE-0058): macOS-style left nav + fixed-size pane,
+// so switching pages never resizes the modal (design language §9.1). ---
+type SettingsTab = 'interface' | 'terminal' | 'shortcuts' | 'mcp'
+const activeTab = ref<SettingsTab>('interface')
+const categories: { key: SettingsTab; label: string; icon: Component }[] = [
+  { key: 'interface', label: 'settings.interface', icon: IconPalette },
+  { key: 'terminal', label: 'settings.terminal', icon: IconSquareTerminal },
+  { key: 'shortcuts', label: 'settings.shortcuts', icon: IconKeyboard },
+  { key: 'mcp', label: 'settings.mcp', icon: IconBot },
+]
 
 // --- MCP service (ISSUE-0057) ---
 const mcp = reactive({ enabled: false, port: 3773, token: '', url: '', running: false })
@@ -159,11 +174,29 @@ function findFontValue(options: { value: string }[], current: string): string {
 </script>
 
 <template>
-  <NModal v-model:show="showModal" preset="card" :title="t('settings.title')" style="width: 520px" :mask-closable="true">
-    <NTabs type="line" animated>
-      <!-- Interface Tab -->
-      <NTabPane :name="t('settings.interface')">
-        <NSpace vertical :size="16" style="padding: 8px 0">
+  <NModal v-model:show="showModal" preset="card" :title="t('settings.title')" style="width: 680px" :mask-closable="true">
+    <div class="settings-body">
+      <!-- Category nav: same visual grammar as the connection tree
+           (14px icon at 70% + 4px gap), selection on --selection. -->
+      <nav class="settings-nav" :aria-label="t('settings.title')">
+        <button
+          v-for="c in categories"
+          :key="c.key"
+          type="button"
+          class="settings-nav-item"
+          :class="{ active: activeTab === c.key }"
+          :aria-current="activeTab === c.key ? 'page' : undefined"
+          @click="activeTab = c.key"
+        >
+          <component :is="c.icon" class="settings-nav-icon" width="14" height="14" />
+          <span class="truncate">{{ t(c.label) }}</span>
+        </button>
+      </nav>
+
+      <!-- Fixed-height pane: pages taller than the pane scroll internally. -->
+      <div class="settings-pane">
+        <!-- Interface -->
+        <NSpace v-show="activeTab === 'interface'" vertical :size="16">
           <NFormItem :label="t('settings.uiFontFamily')" label-placement="left" :show-feedback="false">
             <NSelect
               :value="findFontValue(uiFonts, settings.uiFontFamily)"
@@ -178,11 +211,9 @@ function findFontValue(options: { value: string }[], current: string): string {
             <span class="w-8 text-right" style="font-variant-numeric: tabular-nums">{{ settings.uiFontSize }}</span>
           </NFormItem>
         </NSpace>
-      </NTabPane>
 
-      <!-- Terminal Tab -->
-      <NTabPane :name="t('settings.terminal')">
-        <NSpace vertical :size="16" style="padding: 8px 0">
+        <!-- Terminal -->
+        <NSpace v-show="activeTab === 'terminal'" vertical :size="16">
           <NFormItem :label="t('settings.terminalFontFamily')" label-placement="left" :show-feedback="false">
             <NSelect
               :value="findFontValue(terminalFonts, settings.terminalFontFamily)"
@@ -198,14 +229,12 @@ function findFontValue(options: { value: string }[], current: string): string {
           </NFormItem>
 
           <NFormItem :label="t('settings.colorScheme')" label-placement="left" :show-feedback="false">
-            <NSelect v-model:value="settings.terminalColorScheme" :options="colorSchemes" style="width: 200px" @update:value="settings.setTerminalColorScheme" />
+            <NSelect v-model:value="settings.terminalColorScheme" :options="colorSchemes" style="width: 260px" @update:value="settings.setTerminalColorScheme" />
           </NFormItem>
         </NSpace>
-      </NTabPane>
 
-      <!-- Shortcuts Tab -->
-      <NTabPane :name="t('settings.shortcuts')">
-        <NSpace vertical :size="10" style="padding: 8px 0" @keydown="onKeyCapture">
+        <!-- Shortcuts -->
+        <NSpace v-show="activeTab === 'shortcuts'" vertical :size="10" @keydown="onKeyCapture">
           <div v-for="s in shortcutActions" :key="s.key" class="flex items-center justify-between">
             <span class="text-[var(--font-size-base)] text-[var(--text-primary)]">{{ t(s.label) }}</span>
             <button
@@ -219,17 +248,15 @@ function findFontValue(options: { value: string }[], current: string): string {
           </div>
           <NButton size="tiny" @click="settings.resetShortcuts">{{ t('settings.resetShortcuts') }}</NButton>
         </NSpace>
-      </NTabPane>
 
-      <!-- AI Access (MCP) Tab -->
-      <NTabPane :name="t('settings.mcp')">
-        <NSpace vertical :size="14" style="padding: 8px 0">
+        <!-- AI Access (MCP) -->
+        <NSpace v-show="activeTab === 'mcp'" vertical :size="14">
           <NFormItem :label="t('settings.mcpEnable')" label-placement="left" :show-feedback="false">
             <NSwitch :value="mcp.enabled" :disabled="!mcpLoaded" @update:value="(v: boolean) => { mcp.enabled = v; void saveMcp() }" />
             <span class="ml-3 flex items-center gap-1.5 text-[var(--font-size-sm)] text-[var(--text-secondary)]">
               <span
                 class="inline-block w-2 h-2 rounded-full"
-                :style="{ backgroundColor: mcp.running ? 'var(--color-success, #18a058)' : 'var(--border-color)' }"
+                :style="{ backgroundColor: mcp.running ? 'var(--color-success)' : 'var(--border-color)' }"
               />
               {{ mcp.running ? t('settings.mcpRunning') : t('settings.mcpStopped') }}
             </span>
@@ -277,7 +304,7 @@ function findFontValue(options: { value: string }[], current: string): string {
                 {{ configCopied ? t('settings.mcpCopied') : t('settings.mcpCopyConfig') }}
               </NButton>
             </div>
-            <pre class="m-0 p-2.5 text-[11px] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[150px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
+            <pre class="m-0 p-2.5 text-[var(--font-size-sm)] leading-relaxed font-mono bg-[var(--bg-component)] border border-solid border-[var(--border-color)] rounded-[6px] overflow-auto max-h-[150px] whitespace-pre text-[var(--text-primary)]">{{ mcpClientConfig }}</pre>
           </div>
 
           <NAlert v-if="mcp.enabled" type="warning" :show-icon="true" :bordered="true">
@@ -286,9 +313,59 @@ function findFontValue(options: { value: string }[], current: string): string {
             {{ t('settings.mcpToolNote') }}
           </NAlert>
 
-          <div v-if="mcpError" class="text-[var(--font-size-sm)]" style="color: #d03050">{{ mcpError }}</div>
+          <div v-if="mcpError" class="text-[var(--font-size-sm)] text-[var(--color-error)]">{{ mcpError }}</div>
         </NSpace>
-      </NTabPane>
-    </NTabs>
+      </div>
+    </div>
   </NModal>
 </template>
+
+<style scoped>
+/* Fixed body size: switching pages swaps only the right pane (§9.1). */
+.settings-body {
+  display: flex;
+  height: 460px;
+}
+
+.settings-nav {
+  flex: none;
+  width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-right: var(--space-6);
+  border-right: 1px solid var(--border-color);
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-base);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.settings-nav-icon {
+  flex: none;
+  opacity: 0.7;
+}
+
+.settings-nav-item:hover { background: var(--hover-gray); }
+.settings-nav-item.active { background: var(--selection); }
+
+.settings-pane {
+  flex: 1;
+  min-width: 0;
+  padding-left: var(--space-6);
+  overflow-y: auto;
+}
+</style>
