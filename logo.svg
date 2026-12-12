@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="surface" x1="192" y1="128" x2="832" y2="920" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1D2B46"/>
+      <stop offset="0.52" stop-color="#111C30"/>
+      <stop offset="1" stop-color="#0B1322"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(742 212) rotate(130) scale(670)">
+      <stop stop-color="#3574F0" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#3574F0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="180" y1="128" x2="844" y2="896" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B7D0FF" stop-opacity="0.28"/>
+      <stop offset="0.45" stop-color="#6B9BFA" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#020711" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="glyph" x1="330" y1="282" x2="430" y2="590" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C7D9FA"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="612" y1="292" x2="612" y2="724" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9CBCFF"/>
+      <stop offset="1" stop-color="#6B9BFA"/>
+    </linearGradient>
+    <filter id="glyph-shadow" x="192" y="212" width="640" height="576" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020713" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#surface)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#ambient)"/>
+  <rect x="66" y="66" width="892" height="892" rx="206" stroke="url(#edge)" stroke-width="4"/>
+
+  <g filter="url(#glyph-shadow)">
+    <path d="M292 304L452 432L292 560" stroke="url(#glyph)" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M692 304V560" stroke="url(#signal)" stroke-width="88" stroke-linecap="round"/>
+
+    <path d="M384 688H640" stroke="#6B9BFA" stroke-opacity="0.42" stroke-width="20" stroke-linecap="round"/>
+    <circle cx="384" cy="688" r="34" fill="#C7D9FA"/>
+    <circle cx="512" cy="688" r="34" fill="#8BB2FF"/>
+    <circle cx="640" cy="688" r="34" fill="#6B9BFA"/>
+  </g>
+</svg>
