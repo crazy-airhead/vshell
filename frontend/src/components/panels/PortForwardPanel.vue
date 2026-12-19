@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Events } from '@wailsio/runtime'
 import {
   NEmpty,
   NButton,
@@ -26,6 +27,8 @@ import {
   DeletePortForward,
   StartPortForward,
   StopPortForward,
+  StartPortForwardsForConnection,
+  StopPortForwardsForConnection,
 } from '../../../bindings/vshell/internal/app/appservice'
 import { useConnectionStore } from '../../stores/connection'
 import type { PortForward } from '../../types'
@@ -233,6 +236,8 @@ async function handleStart(fwd: PortForward) {
   } catch (e: any) {
     console.error('[port-forward] Start failed:', e)
     message.error(String(e))
+    // 重同步真实运行状态，自愈陈旧显示（ISSUE-0031）
+    await loadRunningState()
   }
 }
 
@@ -245,7 +250,49 @@ async function handleStop(fwd: PortForward) {
   } catch (e: any) {
     console.error('[port-forward] Stop failed:', e)
     message.error(String(e))
+    await loadRunningState()
   }
+}
+
+/* 按连接批量启停（ISSUE-0059） */
+const busyGroups = ref<Set<string>>(new Set())
+
+function runningCountOf(group: { items: PortForward[] }): number {
+  return group.items.filter(f => running.value.has(f.id)).length
+}
+
+async function handleStartGroup(group: { connectionID: string }) {
+  if (busyGroups.value.has(group.connectionID)) return
+  busyGroups.value.add(group.connectionID)
+  try {
+    await StartPortForwardsForConnection(group.connectionID)
+  } catch (e: any) {
+    message.error(String(e))
+  } finally {
+    busyGroups.value.delete(group.connectionID)
+    // 部分失败时也重同步，让列表反映真实运行状态
+    await loadRunningState()
+  }
+}
+
+async function handleStopGroup(group: { connectionID: string }) {
+  if (busyGroups.value.has(group.connectionID)) return
+  busyGroups.value.add(group.connectionID)
+  try {
+    await StopPortForwardsForConnection(group.connectionID)
+  } catch (e: any) {
+    message.error(String(e))
+  } finally {
+    busyGroups.value.delete(group.connectionID)
+    await loadRunningState()
+  }
+}
+
+/* 后端主动停止（断开连接 / 会话失效清理）时实时同步（ISSUE-0031） */
+function onForwardsStopped(ev: any) {
+  const data = ev?.data ?? {}
+  const ids: string[] = Array.isArray(data.ids) ? data.ids : []
+  for (const id of ids) running.value.delete(id)
 }
 
 async function handleDelete(fwd: PortForward) {
@@ -262,6 +309,11 @@ async function handleDelete(fwd: PortForward) {
 onMounted(() => {
   loadForwards()
   loadRunningState()
+  Events.On('portforward:stopped', onForwardsStopped)
+})
+
+onUnmounted(() => {
+  Events.Off('portforward:stopped')
 })
 
 /* 壳层头部动作（AppShell #actions，设计语言 §4.3） */
@@ -288,7 +340,30 @@ defineExpose({
             </div>
           </template>
           <template #header-extra>
-            <span class="text-[11px] text-[var(--text-secondary)]">{{ group.items.length }} {{ t('portForward.rules') }}</span>
+            <div class="flex items-center gap-1.5" @click.stop>
+              <NTag v-if="runningCountOf(group) > 0" :bordered="false" size="tiny" type="success">
+                {{ t('portForward.runningCount', { count: runningCountOf(group), total: group.items.length }) }}
+              </NTag>
+              <span v-else class="text-[11px] text-[var(--text-secondary)]">{{ group.items.length }} {{ t('portForward.rules') }}</span>
+              <NTooltip v-if="runningCountOf(group) < group.items.length">
+                <template #trigger>
+                  <NButton size="tiny" quaternary :loading="busyGroups.has(group.connectionID)"
+                    @click="handleStartGroup(group)">
+                    <template #icon><IconPlay :width="13" :height="13" /></template>
+                  </NButton>
+                </template>
+                {{ t('portForward.startAll') }}
+              </NTooltip>
+              <NTooltip v-if="runningCountOf(group) > 0">
+                <template #trigger>
+                  <NButton size="tiny" quaternary :loading="busyGroups.has(group.connectionID)"
+                    @click="handleStopGroup(group)">
+                    <template #icon><IconSquare :width="13" :height="13" /></template>
+                  </NButton>
+                </template>
+                {{ t('portForward.stopAll') }}
+              </NTooltip>
+            </div>
           </template>
           <div v-for="fwd in group.items" :key="fwd.id"
             class="group flex items-center gap-2 py-1.5 px-1 border-b border-[var(--border-color)] last:border-b-0 rounded-[var(--radius-s)] transition-colors duration-150 hover:bg-[var(--hover-overlay)]">

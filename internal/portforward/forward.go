@@ -1,6 +1,7 @@
 package portforward
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -97,9 +98,19 @@ func (m *Manager) Stop(forwardID string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("forward %s not found", forwardID)
 	}
-	delete(m.forwards, forwardID)
+	if err := m.removeLocked(f); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Unlock()
+	return nil
+}
 
-	// Remove from connection's listener list
+// removeLocked closes the forward's listener and drops it from both maps.
+// Double close (listener already stopped by StopAllForConnection / a previous
+// stop) counts as success — stop must be idempotent (ISSUE-0031).
+func (m *Manager) removeLocked(f *Forward) error {
+	delete(m.forwards, f.ID)
 	listeners := m.listeners[f.ConnectionID]
 	for i, l := range listeners {
 		if l == f.Listener {
@@ -107,9 +118,18 @@ func (m *Manager) Stop(forwardID string) error {
 			break
 		}
 	}
-	m.mu.Unlock()
+	if len(m.listeners[f.ConnectionID]) == 0 {
+		delete(m.listeners, f.ConnectionID)
+	}
+	return closeListener(f.Listener)
+}
 
-	return f.Listener.Close()
+// closeListener closes a listener, treating an already-closed one as success.
+func closeListener(l net.Listener) error {
+	if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 // Forward returns the forward by ID, or nil if not found.
@@ -138,13 +158,37 @@ func (m *Manager) ActiveCount(connectionID string) int {
 	return len(m.listeners[connectionID])
 }
 
-func (m *Manager) StopAllForConnection(connectionID string) {
+// StopAllForConnection stops every forward of a connection and drops their
+// records from the forwards map as well — only closing listeners used to leave
+// zombie entries behind that RunningIDs kept reporting as running (ISSUE-0031).
+// Returns the stopped forward IDs so callers can notify the UI.
+func (m *Manager) StopAllForConnection(connectionID string) []string {
 	m.mu.Lock()
-	listeners := m.listeners[connectionID]
-	delete(m.listeners, connectionID)
+	var stopped []string
+	for id, f := range m.forwards {
+		if f.ConnectionID == connectionID {
+			stopped = append(stopped, id)
+			_ = m.removeLocked(f)
+		}
+	}
 	m.mu.Unlock()
 
-	for _, l := range listeners {
-		l.Close()
+	return stopped
+}
+
+// StopForClient stops only the forwards bound to the given (dead) SSH client
+// instance, matched by pointer so a re-dialed client's forwards are untouched.
+// Returns the stopped forward IDs.
+func (m *Manager) StopForClient(client *ssh.Client) []string {
+	m.mu.Lock()
+	var stopped []string
+	for id, f := range m.forwards {
+		if f.sshClient == client {
+			stopped = append(stopped, id)
+			_ = m.removeLocked(f)
+		}
 	}
+	m.mu.Unlock()
+
+	return stopped
 }

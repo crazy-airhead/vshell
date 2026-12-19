@@ -80,6 +80,14 @@ func (a *AppService) ServiceStartup(ctx context.Context, options application.Ser
 	a.monitors = make(map[string]*vshellssh.Monitor)
 	a.resetInterruptedCertTasks()
 
+	// 驱逐死连接（keepalive 失败、会话创建失败等）时，停掉绑在该 client 实例上
+	// 的转发并通知 UI（ISSUE-0031）：否则隧道已死仍显示运行中，且旧 listener 未关
+	// 会以 address already in use 挡住重新启动。按 client 指针匹配，不误杀重拨
+	// 新 client 上的转发。
+	a.sshManager.SetEvictHook(func(connectionID string, client *ssh.Client) {
+		a.emitForwardsStopped(connectionID, a.fwdManager.StopForClient(client))
+	})
+
 	// Listen for terminal stdin events from frontend
 	a.wailsApp.Event.On("terminal:stdin", func(e *application.CustomEvent) {
 		payload, _ := json.Marshal(e.Data)
@@ -330,7 +338,7 @@ func (a *AppService) DisconnectSSH(connectionID string) {
 	a.StopMonitor(connectionID)
 	a.sftpManager.CloseClient(connectionID)
 	a.sshManager.Disconnect(connectionID)
-	a.fwdManager.StopAllForConnection(connectionID)
+	a.stopConnectionForwards(connectionID)
 }
 
 // DisconnectSession disconnects a single terminal session. If it's the last
@@ -340,7 +348,7 @@ func (a *AppService) DisconnectSession(sessionID string, connectionID string) {
 	if !a.sshManager.HasActiveSession(connectionID) {
 		a.StopMonitor(connectionID)
 		a.sftpManager.CloseClient(connectionID)
-		a.fwdManager.StopAllForConnection(connectionID)
+		a.stopConnectionForwards(connectionID)
 	}
 }
 
@@ -599,45 +607,103 @@ func (a *AppService) ListRunningPortForwards() []string {
 	return a.fwdManager.RunningIDs()
 }
 
-func (a *AppService) StartPortForward(id string) error {
+// getPortForward loads one rule from the database.
+func (a *AppService) getPortForward(id string) (*models.PortForward, error) {
 	rows, err := a.db.Query("SELECT id, name, connection_id, type, local_host, local_port, remote_host, remote_port, auto_start FROM port_forwards WHERE id = ?", id)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer rows.Close()
 	if !rows.Next() {
-		rows.Close()
-		return fmt.Errorf("port forward %s not found", id)
+		return nil, fmt.Errorf("port forward %s not found", id)
 	}
 	var f models.PortForward
 	var autoStart int
 	if err := rows.Scan(&f.ID, &f.Name, &f.ConnectionID, &f.Type, &f.LocalHost, &f.LocalPort, &f.RemoteHost, &f.RemotePort, &autoStart); err != nil {
-		rows.Close()
+		return nil, err
+	}
+	return &f, nil
+}
+
+// ensureForwardClient returns a live SSH client for the connection, dialing a
+// fresh one if the cache is empty — port forwards run without terminal
+// sessions, so the client often has to be brought up just for them.
+func (a *AppService) ensureForwardClient(connectionID string) (*ssh.Client, error) {
+	if client, err := a.sshManager.GetSSHClient(connectionID); err == nil {
+		return client, nil
+	}
+	conn, dbErr := a.getConnectionByID(connectionID)
+	if dbErr != nil {
+		return nil, fmt.Errorf("connection %s not found", connectionID)
+	}
+	if ensureErr := a.sshManager.EnsureClient(conn); ensureErr != nil {
+		return nil, fmt.Errorf("connect to %s: %w", conn.Host, ensureErr)
+	}
+	return a.sshManager.GetSSHClient(connectionID)
+}
+
+func (a *AppService) StartPortForward(id string) error {
+	f, err := a.getPortForward(id)
+	if err != nil {
 		return err
 	}
-	rows.Close()
+	// Already running (stale UI, double click): succeed idempotently.
+	if _, running := a.fwdManager.Forward(id); running {
+		return nil
+	}
 
-	client, err := a.sshManager.GetSSHClient(f.ConnectionID)
+	client, err := a.ensureForwardClient(f.ConnectionID)
 	if err != nil {
-		// No active session — ensure connection for port forwarding
-		conn, dbErr := a.getConnectionByID(f.ConnectionID)
-		if dbErr != nil {
-			return fmt.Errorf("connection %s not found", f.ConnectionID)
-		}
-		if ensureErr := a.sshManager.EnsureClient(conn); ensureErr != nil {
-			return fmt.Errorf("connect to %s: %w", conn.Host, ensureErr)
-		}
-		client, err = a.sshManager.GetSSHClient(f.ConnectionID)
-		if err != nil {
-			return err
-		}
+		return err
 	}
 
 	switch f.Type {
 	case models.ForwardLocal:
-		return a.fwdManager.StartLocal(client, &f)
+		return a.fwdManager.StartLocal(client, f)
 	default:
 		return fmt.Errorf("forward type %s not yet supported", f.Type)
 	}
+}
+
+// StartPortForwardsForConnection starts every stopped rule of a connection over
+// one shared SSH client dial. A failing rule doesn't abort the rest; if any
+// failed, the returned error summarizes the failures (ISSUE-0059).
+func (a *AppService) StartPortForwardsForConnection(connectionID string) error {
+	rules, err := a.ListPortForwards(connectionID)
+	if err != nil {
+		return err
+	}
+
+	var client *ssh.Client
+	var attempted, failed int
+	var errs []string
+	for i := range rules {
+		fwd := &rules[i]
+		if _, running := a.fwdManager.Forward(fwd.ID); running {
+			continue
+		}
+		attempted++
+		if client == nil {
+			client, err = a.ensureForwardClient(connectionID)
+			if err != nil {
+				return err
+			}
+		}
+		if fwd.Type != models.ForwardLocal {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: forward type %s not yet supported", fwd.Name, fwd.Type))
+			continue
+		}
+		if err := a.fwdManager.StartLocal(client, fwd); err != nil {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: %v", fwd.Name, err))
+			continue
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("failed to start %d/%d forwards: %s", failed, attempted, strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 func (a *AppService) StopPortForward(id string) error {
@@ -645,6 +711,10 @@ func (a *AppService) StopPortForward(id string) error {
 	var connectionID string
 	if f, ok := a.fwdManager.Forward(id); ok {
 		connectionID = f.ConnectionID
+	} else {
+		// Already stopped (e.g. cleaned up when the connection dropped):
+		// succeed idempotently so a stale UI never wedges on "not found".
+		return nil
 	}
 
 	if err := a.fwdManager.Stop(id); err != nil {
@@ -656,6 +726,31 @@ func (a *AppService) StopPortForward(id string) error {
 		a.sshManager.RemoveClient(connectionID)
 	}
 	return nil
+}
+
+// StopPortForwardsForConnection stops every running forward of a connection,
+// then releases the SSH client under the same rule as stopping the last
+// single forward (only if no terminal sessions keep it alive).
+func (a *AppService) StopPortForwardsForConnection(connectionID string) error {
+	a.stopConnectionForwards(connectionID)
+	if a.fwdManager.ActiveCount(connectionID) == 0 {
+		a.sshManager.RemoveClient(connectionID)
+	}
+	return nil
+}
+
+// stopConnectionForwards stops all forwards of a connection (single cleanup
+// path that clears both maps) and notifies the UI so its running set stays
+// honest after backend-initiated stops (ISSUE-0031).
+func (a *AppService) stopConnectionForwards(connectionID string) {
+	a.emitForwardsStopped(connectionID, a.fwdManager.StopAllForConnection(connectionID))
+}
+
+func (a *AppService) emitForwardsStopped(connectionID string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	a.wailsApp.Event.Emit("portforward:stopped", map[string]any{"connectionID": connectionID, "ids": ids})
 }
 
 // --- SFTP ---

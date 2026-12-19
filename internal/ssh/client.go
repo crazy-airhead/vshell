@@ -17,13 +17,14 @@ import (
 )
 
 type Manager struct {
-	mu       sync.RWMutex
-	dialMu   sync.Mutex             // 串行化同连接的并发拨号（双击连开多标签场景）
-	clients  map[string]*ssh.Client // connectionID -> SSH client
-	sessions map[string]*Session    // sessionID -> terminal session
-	connSess map[string][]string    // connectionID -> []sessionID
-	crypto   *crypto.CryptoService
-	onEvent  func(event string, data any)
+	mu        sync.RWMutex
+	dialMu    sync.Mutex             // 串行化同连接的并发拨号（双击连开多标签场景）
+	clients   map[string]*ssh.Client // connectionID -> SSH client
+	sessions  map[string]*Session    // sessionID -> terminal session
+	connSess  map[string][]string    // connectionID -> []sessionID
+	crypto    *crypto.CryptoService
+	onEvent   func(event string, data any)
+	evictHook func(connectionID string, client *ssh.Client)
 }
 
 // Deadlines that keep a wedged connection from hanging a feature forever
@@ -226,6 +227,15 @@ func (m *Manager) EvictClient(connectionID string, client *ssh.Client) {
 	m.evictClient(connectionID, client)
 }
 
+// SetEvictHook registers a callback fired whenever a client is evicted and
+// closed. App-layer features that hold their own *ssh.Client reference (e.g.
+// port forwards) use it to drop state bound to the dead instance.
+func (m *Manager) SetEvictHook(hook func(connectionID string, client *ssh.Client)) {
+	m.mu.Lock()
+	m.evictHook = hook
+	m.mu.Unlock()
+}
+
 // evictClient removes the client from the cache (only if it is still the
 // cached instance) and closes it. Session-create failure means the client is
 // suspect; sessions still living on it share its fate either way.
@@ -234,8 +244,12 @@ func (m *Manager) evictClient(connectionID string, client *ssh.Client) {
 	if cur, ok := m.clients[connectionID]; ok && cur == client {
 		delete(m.clients, connectionID)
 	}
+	hook := m.evictHook
 	m.mu.Unlock()
 	client.Close()
+	if hook != nil {
+		hook(connectionID, client)
+	}
 }
 
 // DisconnectSession closes a single session. If it's the last session for the

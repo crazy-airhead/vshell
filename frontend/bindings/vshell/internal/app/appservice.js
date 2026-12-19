@@ -739,6 +739,17 @@ export function StartPortForward(id) {
 }
 
 /**
+ * StartPortForwardsForConnection starts every stopped rule of a connection over
+ * one shared SSH client dial. A failing rule doesn't abort the rest; if any
+ * failed, the returned error summarizes the failures (ISSUE-0059).
+ * @param {string} connectionID
+ * @returns {$CancellablePromise<void>}
+ */
+export function StartPortForwardsForConnection(connectionID) {
+    return $Call.ByID(3387559857, connectionID);
+}
+
+/**
  * @param {string} connectionID
  * @returns {$CancellablePromise<void>}
  */
@@ -752,6 +763,17 @@ export function StopMonitor(connectionID) {
  */
 export function StopPortForward(id) {
     return $Call.ByID(3174015391, id);
+}
+
+/**
+ * StopPortForwardsForConnection stops every running forward of a connection,
+ * then releases the SSH client under the same rule as stopping the last
+ * single forward (only if no terminal sessions keep it alive).
+ * @param {string} connectionID
+ * @returns {$CancellablePromise<void>}
+ */
+export function StopPortForwardsForConnection(connectionID) {
+    return $Call.ByID(3472545867, connectionID);
 }
 
 /**
