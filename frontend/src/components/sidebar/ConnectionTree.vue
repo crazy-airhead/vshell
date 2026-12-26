@@ -9,6 +9,8 @@ import IconServer from '~icons/lucide/server'
 import IconPencil from '~icons/lucide/pencil'
 import IconTrash2 from '~icons/lucide/trash-2'
 import IconZap from '~icons/lucide/zap'
+import IconCopy from '~icons/lucide/copy'
+import { writeClipboard } from '../../utils/clipboard'
 import { useConnectionStore } from '../../stores/connection'
 import { useTerminalStore } from '../../stores/terminal'
 import ConnectionFormModal from './ConnectionFormModal.vue'
@@ -137,9 +139,14 @@ function renderLabel({ option }: { option: TreeOption }) {
     h('span', { class: 'conn-actions flex gap-[2px]' }, [
       h('button', {
         class: 'conn-hover-btn',
-        title: t('connection.newConnection'),
+        title: t('connection.connect'),
         onClick: (e: MouseEvent) => { e.stopPropagation(); handleConnect(conn.id) },
       }, h(IconZap, { width: 12, height: 12 })),
+      h('button', {
+        class: 'conn-hover-btn',
+        title: t('connection.copyName'),
+        onClick: (e: MouseEvent) => { e.stopPropagation(); handleCopyName(conn.id) },
+      }, h(IconCopy, { width: 12, height: 12 })),
       h('button', {
         class: 'conn-hover-btn',
         title: t('common.edit'),
@@ -241,6 +248,17 @@ function extractErrorMessage(e: any): string {
 
   // Last resort
   try { return JSON.stringify(raw) } catch { return String(raw) }
+}
+
+// 复制连接名称（MCP 配置等场景需要精确名称，手动挑选易错）
+async function handleCopyName(connID: string) {
+  const conn = connectionStore.connections.find(c => c.id === connID)
+  if (!conn) return
+  if (await writeClipboard(conn.name)) {
+    message.success(t('connection.nameCopied', { name: conn.name }))
+  } else {
+    message.error(t('connection.copyFailed'))
+  }
 }
 
 function handleEdit(connID: string) {
