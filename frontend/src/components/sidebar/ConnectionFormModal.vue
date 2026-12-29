@@ -39,6 +39,7 @@ const isEdit = computed(() => !!props.editConnection)
 
 const form = ref<ConnectionFormData>(newFormData())
 const saving = ref(false)
+const testing = ref(false)
 const keySource = ref<'managed' | 'manual'>('managed')
 const selectedKeyName = ref<string | null>(null)
 const loadingKey = ref(false)
@@ -277,6 +278,29 @@ async function handleSave() {
     saving.value = false
   }
 }
+
+// Dials with the current form values without saving. Name is irrelevant for
+// dialing, so the save-time name guard is dropped here; the other guards match
+// handleSave so a test never reports an error a save would have caught first.
+async function handleTest() {
+  const f = form.value
+  if (!f.host.trim()) { message.warning(t('connection.hostRequired')); return }
+  if (!isEdit.value && f.authType === 'private_key' && !f.privateKey.trim()) {
+    message.warning(t('connection.keyRequired'))
+    return
+  }
+  f.keyName = keySource.value === 'managed' && selectedKeyName.value ? selectedKeyName.value : null
+
+  testing.value = true
+  try {
+    await store.testConnection(f)
+    message.success(t('connection.testOk'))
+  } catch (e: any) {
+    message.error(t('connection.testFailed', { error: e }))
+  } finally {
+    testing.value = false
+  }
+}
 </script>
 
 <template>
@@ -376,8 +400,9 @@ async function handleSave() {
     </NForm>
     <template #footer>
       <NSpace justify="end">
-        <NButton @click="handleClose">{{ t('common.cancel') }}</NButton>
-        <NButton type="primary" :loading="saving" @click="handleSave">{{ isEdit ? t('common.update') : t('common.save') }}</NButton>
+    <NButton :loading="testing" :disabled="saving" @click="handleTest">{{ t('connection.test') }}</NButton>
+    <NButton @click="handleClose">{{ t('common.cancel') }}</NButton>
+    <NButton type="primary" :loading="saving" :disabled="testing" @click="handleSave">{{ isEdit ? t('common.update') : t('common.save') }}</NButton>
       </NSpace>
     </template>
   </NModal>

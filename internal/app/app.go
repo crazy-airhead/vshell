@@ -304,6 +304,57 @@ func (a *AppService) UpdateConnection(form models.ConnectionForm) error {
 	return err
 }
 
+// TestConnection dials the host described by the form with its credentials and
+// reports whether the SSH handshake and auth succeed. Unlike Create/Update it
+// persists nothing: the form may describe a not-yet-saved connection, so the
+// credentials ride in with the request. Plaintext form fields are encrypted
+// first because Manager.buildSSHConfig decrypts them; blank sensitive fields
+// in edit mode keep the stored values, matching UpdateConnection.
+func (a *AppService) TestConnection(form models.ConnectionForm) error {
+	conn := &models.Connection{
+		ID:       form.ID,
+		Host:     form.Host,
+		Port:     form.Port,
+		Username: form.Username,
+		AuthType: form.AuthType,
+	}
+
+	// Edit mode: blank sensitive fields mean "keep stored", same rule as
+	// UpdateConnection. A new connection's random UUID finds no row and the
+	// fallback silently does nothing.
+	if stored, err := a.getConnectionByID(form.ID); err == nil {
+		conn.Password = stored.Password
+		conn.PrivateKey = stored.PrivateKey
+		conn.KeyPassphrase = stored.KeyPassphrase
+	}
+
+	// Overwrite with whatever the form carries, encrypted like CreateConnection
+	// does — Probe decrypts on the way out. Encrypt passes empty strings through.
+	if form.Password != "" {
+		enc, err := a.db.Crypto().Encrypt(form.Password)
+		if err != nil {
+			return fmt.Errorf("encrypt password: %w", err)
+		}
+		conn.Password = enc
+	}
+	if form.PrivateKey != "" {
+		enc, err := a.db.Crypto().Encrypt(form.PrivateKey)
+		if err != nil {
+			return fmt.Errorf("encrypt private key: %w", err)
+		}
+		conn.PrivateKey = enc
+	}
+	if form.KeyPassphrase != "" {
+		enc, err := a.db.Crypto().Encrypt(form.KeyPassphrase)
+		if err != nil {
+			return fmt.Errorf("encrypt passphrase: %w", err)
+		}
+		conn.KeyPassphrase = enc
+	}
+
+	return a.sshManager.Probe(conn)
+}
+
 func (a *AppService) DeleteConnection(id string) error {
 	a.sshManager.Disconnect(id)
 	_, err := a.db.Exec("DELETE FROM connections WHERE id = ?", id)

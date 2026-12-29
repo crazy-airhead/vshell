@@ -64,6 +64,9 @@ export default {
     keyHasPassphrase: 'This key is passphrase-protected, please enter the passphrase',
     keyRequired: 'Private key is required',
     keyReadFailed: 'Failed to read key: {error}',
+    test: 'Test Connection',
+    testOk: 'Connection successful',
+    testFailed: 'Connection failed: {error}',
   },
   group: {
     newGroup: 'New Group',

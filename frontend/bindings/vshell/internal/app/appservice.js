@@ -777,6 +777,20 @@ export function StopPortForwardsForConnection(connectionID) {
 }
 
 /**
+ * TestConnection dials the host described by the form with its credentials and
+ * reports whether the SSH handshake and auth succeed. Unlike Create/Update it
+ * persists nothing: the form may describe a not-yet-saved connection, so the
+ * credentials ride in with the request. Plaintext form fields are encrypted
+ * first because Manager.buildSSHConfig decrypts them; blank sensitive fields
+ * in edit mode keep the stored values, matching UpdateConnection.
+ * @param {models$0.ConnectionForm} form
+ * @returns {$CancellablePromise<void>}
+ */
+export function TestConnection(form) {
+    return $Call.ByID(332200693, form);
+}
+
+/**
  * UpdateCertTask updates an existing task. Empty DNS credentials keep the
  * stored ones (same convention as connection secrets).
  * @param {models$0.CertTaskForm} form

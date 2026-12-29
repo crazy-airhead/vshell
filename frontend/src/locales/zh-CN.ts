@@ -64,6 +64,9 @@ export default {
     keyHasPassphrase: '该密钥有密码保护，请输入密钥口令',
     keyRequired: '私钥不能为空',
     keyReadFailed: '读取密钥失败: {error}',
+    test: '测试连接',
+    testOk: '连接成功',
+    testFailed: '连接失败: {error}',
   },
   group: {
     newGroup: '新建分组',

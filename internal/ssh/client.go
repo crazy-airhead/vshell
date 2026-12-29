@@ -476,6 +476,24 @@ func (m *Manager) EnsureClient(conn *models.Connection) error {
 	return nil
 }
 
+// Probe dials the connection's host with its credentials and closes the client
+// immediately, without touching the manager cache — used by the connection
+// form's test button, where the config under test may not be persisted yet and
+// a failed test must leave nothing behind.
+func (m *Manager) Probe(conn *models.Connection) error {
+	config, err := m.buildSSHConfig(conn)
+	if err != nil {
+		return err
+	}
+	addr := fmt.Sprintf("%s:%d", conn.Host, conn.Port)
+	client, err := dialClient(addr, config)
+	if err != nil {
+		return fmt.Errorf("dial %s: %w", addr, err)
+	}
+	client.Close()
+	return nil
+}
+
 // RemoveClient closes and removes the SSH client for a connection if no terminal
 // sessions are active. Returns true if the client was removed.
 func (m *Manager) RemoveClient(connectionID string) bool {

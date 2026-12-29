@@ -9,6 +9,7 @@ import {
   HasActiveSession,
   CreateConnection,
   UpdateConnection,
+  TestConnection,
   DeleteConnection,
   MoveConnection,
   CreateGroup,
@@ -154,8 +155,10 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
-  async function createConnection(data: ConnectionFormData) {
-    const form = new ConnectionForm({
+  // Shared form→binding mapping for create/update/test; the binding class
+  // carries snake_case fields and the fixed metadata (upload_path, sort_order).
+  function toConnectionForm(data: ConnectionFormData) {
+    return new ConnectionForm({
       id: data.id,
       name: data.name,
       host: data.host,
@@ -170,10 +173,20 @@ export const useConnectionStore = defineStore('connection', () => {
       upload_path: '/',
       sort_order: 0,
     })
+  }
+
+  async function createConnection(data: ConnectionFormData) {
+    const form = toConnectionForm(data)
     console.log('[DEBUG] Creating connection with form:', JSON.stringify(form))
     await CreateConnection(form)
     console.log('[DEBUG] CreateConnection succeeded, loading connections...')
     await loadConnections()
+  }
+
+  // Dials the connection described by the form and reports success/failure
+  // without saving; used by the connection form's test button.
+  async function testConnection(data: ConnectionFormData) {
+    await TestConnection(toConnectionForm(data))
   }
 
   async function removeConnection(id: string) {
@@ -187,21 +200,7 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   async function updateConnection(data: ConnectionFormData) {
-    const form = new ConnectionForm({
-      id: data.id,
-      name: data.name,
-      host: data.host,
-      port: data.port,
-      username: data.username,
-      auth_type: data.authType as AuthType,
-      password: data.password,
-      private_key: data.privateKey,
-      key_passphrase: data.keyPassphrase,
-      key_name: data.keyName || null,
-      group_id: data.groupID || null,
-      upload_path: '/',
-      sort_order: 0,
-    })
+    const form = toConnectionForm(data)
     await UpdateConnection(form)
     await loadConnections()
   }
@@ -241,6 +240,7 @@ export const useConnectionStore = defineStore('connection', () => {
     disconnect,
     disconnectSession,
     createConnection,
+    testConnection,
     removeConnection,
     moveConnection,
     updateConnection,
