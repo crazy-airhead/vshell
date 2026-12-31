@@ -49,6 +49,7 @@ export default {
     deleteContent: '确定要删除 "{name}" 吗？',
     deleted: '已删除 "{name}"',
     deleteFailed: '删除失败: {error}',
+    deleteHasCertTasks: '该连接下有 {n} 个证书任务，删除后将无法连接服务器。可先在证书任务的「编辑」中切换到其他连接。',
     copyName: '复制名称',
     nameCopied: '已复制名称 "{name}"',
     copyFailed: '复制失败',
@@ -426,6 +427,8 @@ export default {
     errEmailRequired: '安装 acme.sh 需要填写账户邮箱',
     runningHint: '续签由服务器上的 cron 每日执行，无需保持 vShell 在线。',
     reveal: '查看已存凭据',
+    connectionMissing: '原连接已删除',
+    connectionChangedHint: '仅切换 vShell 执行签发 / 续签所用的连接，不迁移服务器上的证书文件',
   },
   status: {
     noConnection: '无连接',

@@ -15,8 +15,10 @@ import {
   NSpace,
   useMessage,
 } from 'naive-ui'
+import type { SelectOption } from 'naive-ui'
 import IconEye from '~icons/lucide/eye'
 import { useCertStore } from '../../stores/cert'
+import { useConnectionStore } from '../../stores/connection'
 import type { CertTask, DNSProvider } from '../../types'
 
 const props = defineProps<{
@@ -29,6 +31,7 @@ const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 const { t } = useI18n()
 const message = useMessage()
 const certStore = useCertStore()
+const connectionStore = useConnectionStore()
 
 const visible = computed({
   get: () => props.show,
@@ -37,6 +40,21 @@ const visible = computed({
 
 const saving = ref(false)
 const revealing = ref(false)
+
+// Same option format as the wizard's connection select. A task whose
+// connection was deleted (orphan) keeps its stale id as a disabled option so
+// the select shows something meaningful and the user can re-point it.
+const connectionOptions = computed<SelectOption[]>(() => {
+  const options: SelectOption[] = connectionStore.connections.map(c => ({
+    label: `${c.name} (${c.host})`,
+    value: c.id,
+  }))
+  const task = props.task
+  if (task && !connectionStore.connections.some(c => c.id === task.connection_id)) {
+    options.push({ label: t('certs.connectionMissing'), value: task.connection_id, disabled: true })
+  }
+  return options
+})
 
 const selectedProvider = computed<DNSProvider | null>(() =>
   certStore.providers.find(p => p.id === form.dnsProvider) ?? null
@@ -50,6 +68,7 @@ const keyLengthOptions = computed(() => [
 interface KVPair { key: string; value: string }
 
 const form = reactive({
+  connectionID: '',
   name: '',
   primaryDomain: '',
   sanDomainsText: '',
@@ -67,11 +86,16 @@ const form = reactive({
   testMode: true,
 })
 
+const connectionChanged = computed(
+  () => !!props.task && form.connectionID !== props.task.connection_id,
+)
+
 watch(
   () => props.show,
   (open) => {
     if (!open || !props.task) return
     const task = props.task
+    form.connectionID = task.connection_id
     form.name = task.name
     form.primaryDomain = task.primary_domain
     form.sanDomainsText = (task.san_domains ?? []).join('\n')
@@ -172,7 +196,8 @@ async function handleSave() {
     const sanDomains = form.sanDomainsText.split('\n').map(s => s.trim()).filter(s => s !== '')
     await certStore.updateTask({
       id: props.task.id,
-      connection_id: props.task.connection_id,
+      // empty falls back to the current connection (keep)
+      connection_id: form.connectionID || props.task.connection_id,
       name: form.name.trim() || form.primaryDomain.trim(),
       primary_domain: form.primaryDomain.trim(),
       san_domains: sanDomains,
@@ -203,6 +228,14 @@ async function handleSave() {
   <NModal v-model:show="visible" preset="card" :title="t('common.edit')" style="width: 520px" :mask-closable="false">
     <div class="max-h-[60vh] overflow-y-auto pr-1">
       <NForm label-placement="top">
+        <NFormItem :label="t('portForward.connection')">
+          <div class="w-full">
+            <NSelect v-model:value="form.connectionID" :options="connectionOptions" filterable />
+            <div v-if="connectionChanged" class="text-[11px] text-[var(--text-secondary)] mt-1">
+              {{ t('certs.connectionChangedHint') }}
+            </div>
+          </div>
+        </NFormItem>
         <NFormItem :label="t('certs.taskName')">
           <NInput v-model:value="form.name" :placeholder="t('certs.taskNamePlaceholder')" />
         </NFormItem>

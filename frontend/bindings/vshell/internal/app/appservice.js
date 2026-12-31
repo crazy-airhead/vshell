@@ -792,7 +792,10 @@ export function TestConnection(form) {
 
 /**
  * UpdateCertTask updates an existing task. Empty DNS credentials keep the
- * stored ones (same convention as connection secrets).
+ * stored ones (same convention as connection secrets). A different non-empty
+ * ConnectionID re-points the task to another connection — e.g. the server
+ * disabled password auth and the user moved to a key-based connection; the
+ * certificate itself lives on the server and is not touched.
  * @param {models$0.CertTaskForm} form
  * @returns {$CancellablePromise<models$0.CertTask>}
  */

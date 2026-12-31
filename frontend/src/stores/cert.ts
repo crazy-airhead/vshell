@@ -227,8 +227,15 @@ export const useCertStore = defineStore('cert', () => {
   }
 
   async function updateTask(form: CertTaskForm): Promise<CertTask | null> {
+    const prev = tasks.value.find(t => t.id === form.id)
     const task = await UpdateCertTask(form)
     mergeTask(task)
+    // Re-pointing a task to another connection moves it into a group whose
+    // remote snapshot and environment may not be loaded yet — pull both like
+    // the panel's refresh does, otherwise the row reads "服务器上不存在".
+    if (prev && task && prev.connection_id !== task.connection_id) {
+      void Promise.all([detectEnv(task.connection_id), refreshRemote(task.connection_id)])
+    }
     return task
   }
 

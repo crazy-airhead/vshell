@@ -13,6 +13,7 @@ import IconCopy from '~icons/lucide/copy'
 import { writeClipboard } from '../../utils/clipboard'
 import { useConnectionStore } from '../../stores/connection'
 import { useTerminalStore } from '../../stores/terminal'
+import { useCertStore } from '../../stores/cert'
 import ConnectionFormModal from './ConnectionFormModal.vue'
 import GroupFormModal from './GroupFormModal.vue'
 import type { Connection, Group } from '../../types'
@@ -20,6 +21,7 @@ import type { Connection, Group } from '../../types'
 const { t } = useI18n()
 const connectionStore = useConnectionStore()
 const terminalStore = useTerminalStore()
+const certStore = useCertStore()
 const message = useMessage()
 const dialog = useDialog()
 const loading = ref(true)
@@ -155,7 +157,7 @@ function renderLabel({ option }: { option: TreeOption }) {
       h('button', {
         class: 'conn-hover-btn conn-hover-btn-danger',
         title: t('common.delete'),
-        onClick: (e: MouseEvent) => { e.stopPropagation(); handleDelete(conn.id) },
+          onClick: (e: MouseEvent) => { e.stopPropagation(); void handleDelete(conn.id) },
       }, h(IconTrash2, { width: 12, height: 12 })),
     ]),
   ])
@@ -269,12 +271,21 @@ function handleEdit(connID: string) {
   }
 }
 
-function handleDelete(connID: string) {
+async function handleDelete(connID: string) {
   const conn = connectionStore.connections.find(c => c.id === connID)
   if (!conn) return
+  // Cert tasks bound to this connection would be orphaned (no way to reach
+  // the server); surface the count so the user can re-point them first.
+  await certStore.loadTasks()
+  const certCount = certStore.tasks.filter(t => t.connection_id === connID).length
   dialog.warning({
     title: t('connection.deleteTitle'),
-    content: t('connection.deleteContent', { name: conn.name }),
+    content: certCount > 0
+      ? () => h('div', [
+          h('div', null, t('connection.deleteContent', { name: conn.name })),
+          h('div', { class: 'text-[var(--color-warning)] mt-2' }, t('connection.deleteHasCertTasks', { n: certCount })),
+        ])
+      : t('connection.deleteContent', { name: conn.name }),
     positiveText: t('common.delete'),
     negativeText: t('common.cancel'),
     onPositiveClick: async () => {

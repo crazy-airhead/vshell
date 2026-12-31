@@ -216,7 +216,10 @@ func (a *AppService) CreateCertTask(form models.CertTaskForm) (models.CertTask, 
 }
 
 // UpdateCertTask updates an existing task. Empty DNS credentials keep the
-// stored ones (same convention as connection secrets).
+// stored ones (same convention as connection secrets). A different non-empty
+// ConnectionID re-points the task to another connection — e.g. the server
+// disabled password auth and the user moved to a key-based connection; the
+// certificate itself lives on the server and is not touched.
 func (a *AppService) UpdateCertTask(form models.CertTaskForm) (models.CertTask, error) {
 	existing, err := a.getCertTaskByID(form.ID)
 	if err != nil {
@@ -230,6 +233,14 @@ func (a *AppService) UpdateCertTask(form models.CertTaskForm) (models.CertTask, 
 	}
 	if _, err := cert.PluginFor(form.DNSProvider, form.DNSPlugin); err != nil {
 		return models.CertTask{}, err
+	}
+	// An empty ConnectionID means "keep the current one" (older callers).
+	connectionID := existing.ConnectionID
+	if form.ConnectionID != "" && form.ConnectionID != existing.ConnectionID {
+		if _, err := a.getConnectionByID(form.ConnectionID); err != nil {
+			return models.CertTask{}, fmt.Errorf("connection %s not found", form.ConnectionID)
+		}
+		connectionID = form.ConnectionID
 	}
 
 	encCreds := existing.DNSCredentials
@@ -264,11 +275,11 @@ func (a *AppService) UpdateCertTask(form models.CertTaskForm) (models.CertTask, 
 	}
 
 	_, err = a.db.Exec(`
-		UPDATE cert_tasks SET name = ?, primary_domain = ?, san_domains = ?, dns_provider = ?, dns_plugin = ?,
+		UPDATE cert_tasks SET connection_id = ?, name = ?, primary_domain = ?, san_domains = ?, dns_provider = ?, dns_plugin = ?,
 			dns_credentials = ?, key_length = ?, dns_sleep = ?, test_mode = ?, auto_install = ?,
 			cert_dir = ?, key_file = ?, fullchain_file = ?, reload_cmd = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
-		name, form.PrimaryDomain, strings.Join(form.SANDomains, ","), form.DNSProvider, nullIfEmpty(form.DNSPlugin),
+		connectionID, name, form.PrimaryDomain, strings.Join(form.SANDomains, ","), form.DNSProvider, nullIfEmpty(form.DNSPlugin),
 		encCreds, keyLength, dnsSleep, testMode, autoInstall,
 		nullIfEmpty(form.CertDir), nullIfEmpty(form.KeyFile), nullIfEmpty(form.FullchainFile), nullIfEmpty(form.ReloadCmd),
 		form.ID)

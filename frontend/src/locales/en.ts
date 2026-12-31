@@ -49,6 +49,7 @@ export default {
     deleteContent: 'Are you sure you want to delete "{name}"?',
     deleted: 'Deleted "{name}"',
     deleteFailed: 'Delete failed: {error}',
+    deleteHasCertTasks: "This connection has {n} certificate task(s); they will lose server access once it is deleted. Re-point them in the task's Edit dialog first.",
     copyName: 'Copy Name',
     nameCopied: 'Name copied: "{name}"',
     copyFailed: 'Copy failed',
@@ -426,6 +427,8 @@ export default {
     errEmailRequired: 'Account email is required to install acme.sh',
     runningHint: 'Renewals run daily via cron on the server - vShell does not need to stay open.',
     reveal: 'Show stored credentials',
+    connectionMissing: 'Original connection deleted',
+    connectionChangedHint: 'Only switches the connection vShell uses to issue / renew; certificate files on the server are not moved',
   },
   status: {
     noConnection: 'No connection',
